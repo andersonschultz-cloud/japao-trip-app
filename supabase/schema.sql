@@ -78,6 +78,19 @@ create table if not exists public.expenses (
 );
 create index if not exists expenses_spent_at_idx on public.expenses(spent_at desc);
 
+-- v4: separa despesas compartilhadas de gastos pessoais e registra a divisão.
+alter table public.expenses add column if not exists expense_type text not null default 'shared';
+alter table public.expenses add column if not exists split_count integer not null default 4;
+alter table public.expenses add column if not exists personal_for_id uuid references auth.users(id);
+do $$ begin
+  alter table public.expenses add constraint expenses_type_check check (expense_type in ('shared','personal'));
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table public.expenses add constraint expenses_split_count_check check (split_count >= 1);
+exception when duplicate_object then null; end $$;
+create index if not exists expenses_type_idx on public.expenses(expense_type);
+create index if not exists expenses_personal_for_idx on public.expenses(personal_for_id);
+
 -- Perfil automático para novos usuários.
 create or replace function public.handle_new_user()
 returns trigger language plpgsql security definer set search_path=public as $$
