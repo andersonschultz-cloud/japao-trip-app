@@ -1,0 +1,56 @@
+PASS - 191 atividades importadas (191)
+PASS - Período inicial correto (2026-09-25)
+PASS - Período final correto (2026-10-14)
+PASS - Total planejado da planilha (9193.0)
+PASS - Sequência sem duplicações 
+PASS - Todas as datas em ISO 
+PASS - Custos por cidade preservados ({'Tokyo': 2617.0, 'Kanazawa': 494.0, 'Hiroshima': 1384.0, 'Kyoto': 685.0, 'Osaka': 2674.0, 'Universal City': 1339.0})
+PASS - Arquivo index.html 
+PASS - Arquivo styles.css 
+PASS - Arquivo app.js 
+PASS - Arquivo config.js 
+PASS - Arquivo manifest.json 
+PASS - Arquivo sw.js 
+PASS - Arquivo supabase/schema.sql 
+PASS - Arquivo assets/icon-192.png 
+PASS - Arquivo assets/icon-512.png 
+PASS - Viewport com safe-area 
+PASS - PWA manifest 
+PASS - Navegação com SVG iOS-like 
+PASS - Safe area iPhone 
+PASS - Tab bar premium com blur 
+PASS - Tipografia SF/system 
+PASS - Avatar circular premium 
+PASS - Gráfico circular de orçamento 
+PASS - Integração postgres_changes 
+PASS - Integração itinerary_items 
+PASS - Integração expenses 
+PASS - Integração trip_settings 
+PASS - Integração profiles 
+PASS - Integração avatars 
+PASS - Integração bootstrap_first_member 
+PASS - Integração claim_trip_invite 
+PASS - Gráfico usa custos da planilha 
+PASS - Total planejado calculado dinamicamente 
+PASS - Avatar tem prévia antes de salvar 
+PASS - Avatar usa arquivo versionado 
+PASS - Avatar atualiza estado imediatamente 
+PASS - Avatar remove anterior 
+PASS - Hash routing para teste/navegação 
+PASS - Sem service_role no config 
+PASS - Schema enable row level security 
+PASS - Schema bootstrap_first_member 
+PASS - Schema claim_trip_invite 
+PASS - Schema storage.buckets 
+PASS - Schema supabase_realtime 
+PASS - Schema is_trip_member_id 
+PASS - Schema suporta avatar_path em upgrade 
+PASS - Storage restringe pasta por usuário 
+PASS - Cache PWA atualizado para v2 
+PASS - Sintaxe JS app.js 
+PASS - Sintaxe JS sw.js 
+PASS - Sintaxe JS config.js 
+PASS - Ícone 192 no manifest 
+PASS - Ícone 512 no manifest 
+
+54/54 verificações aprovadas

@@ -76,3 +76,9 @@ O banco usa RLS. Só membros autorizados leem/escrevem agenda, gastos e parâmet
 ## Observação sobre a planilha
 
 A aba `Resumo` contém um `#REF!` no “Total estimado em R$”. Para o app, o valor foi reconstruído a partir da coluna **TT R$** do cronograma, totalizando **R$ 9.193** nas 191 atividades.
+
+## Atualização premium v2
+- Interface redesenhada com navegação, tipografia, transparências e safe areas inspiradas no iOS.
+- Tela Custos agora mostra imediatamente os valores já existentes no cronograma/planilha, inclusive gráfico por cidade (total planejado de R$ 9.193,00 no arquivo fornecido).
+- Avatar corrigido: seleção com prévia, upload em arquivo versionado no Supabase Storage, atualização do perfil em tempo real e remoção do avatar anterior quando possível.
+- Se o schema antigo já foi executado, execute novamente `supabase/schema.sql`; ele adiciona `avatar_path` com `IF NOT EXISTS` sem apagar os dados existentes.

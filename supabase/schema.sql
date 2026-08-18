@@ -8,8 +8,11 @@ create table if not exists public.profiles (
   email text,
   display_name text,
   avatar_url text,
+  avatar_path text,
   updated_at timestamptz not null default now()
 );
+
+alter table public.profiles add column if not exists avatar_path text;
 
 create table if not exists public.trip_members (
   user_id uuid primary key references auth.users(id) on delete cascade,
