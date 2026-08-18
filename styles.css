@@ -150,3 +150,12 @@ button{cursor:pointer}
 .chart-card.flat{box-shadow:none;margin:0;background:rgba(255,255,255,.03)}
 .item-actions{align-items:center}.actions-spacer{flex:1}
 @media(max-width:390px){.date-picker-grid{grid-template-columns:repeat(4,1fr)}.date-tile{min-height:82px}.date-tile strong{font-size:22px}}
+
+/* v4 — custos compartilhados, gasto por pessoa e despesas pessoais */
+.expense-kind{display:inline-flex!important;width:max-content;max-width:100%;padding:4px 7px;border-radius:999px;margin-top:2px;font-size:9px!important;font-weight:700;letter-spacing:.01em}
+.expense-kind.shared{color:#89e3ff!important;background:rgba(71,197,255,.09)}
+.expense-kind.personal{color:#ffd694!important;background:rgba(255,198,109,.10)}
+.expense-type-switch{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;border:1px solid var(--line);border-radius:16px;background:rgba(3,12,21,.65)}
+.expense-type-switch button{border:0;border-radius:12px;padding:11px 8px;background:transparent;color:var(--muted);font-size:12px;font-weight:700;transition:.16s}
+.expense-type-switch button.active{background:linear-gradient(145deg,rgba(32,157,214,.95),rgba(13,104,155,.95));color:white;box-shadow:inset 0 1px rgba(255,255,255,.15),0 6px 18px rgba(0,0,0,.16)}
+.field-hint{font-size:10px;color:var(--muted);padding:1px 2px 0}.field-hint b{color:#75d8ff;font-size:12px}

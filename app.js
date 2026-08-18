@@ -444,6 +444,17 @@
     return e.currency === 'JPY' ? Number(e.amount || 0) * Number(state.settings?.exchange_rate_brl_per_jpy || .034) : Number(e.amount || 0);
   }
 
+  function expenseType(e){ return e.expense_type === 'personal' ? 'personal' : 'shared'; }
+  function expenseSplitCount(e){
+    const travelers = Math.max(1,Number(state.settings?.travelers || 4));
+    return expenseType(e) === 'personal' ? 1 : Math.max(1,Number(e.split_count || travelers));
+  }
+  function expensePerPersonBRL(e){ return expenseBRL(e) / expenseSplitCount(e); }
+  function personName(id){
+    const p = state.profiles.find(x => String(x.id) === String(id));
+    return p?.display_name || p?.email || (String(id) === String(state.session?.user?.id) ? 'Você' : 'Participante');
+  }
+
   function plannedByCity(){
     return Object.entries(state.items.reduce((acc,x) => {
       const v = Number(x.cost_brl_total || 0);
@@ -452,9 +463,19 @@
     },{})).sort((a,b) => b[1]-a[1]);
   }
 
-  function actualByCategory(){
+  function actualByCategory(type='all'){
     return Object.entries(state.expenses.reduce((acc,e) => {
+      if(type !== 'all' && expenseType(e) !== type) return acc;
       const key = e.category || 'Outros';
+      acc[key] = (acc[key] || 0) + expenseBRL(e);
+      return acc;
+    },{})).sort((a,b) => b[1]-a[1]);
+  }
+
+  function personalByPerson(){
+    return Object.entries(state.expenses.reduce((acc,e) => {
+      if(expenseType(e) !== 'personal') return acc;
+      const key = personName(e.personal_for_id || e.payer_id);
       acc[key] = (acc[key] || 0) + expenseBRL(e);
       return acc;
     },{})).sort((a,b) => b[1]-a[1]);
@@ -466,28 +487,33 @@
   }
 
   function renderCosts(){
-    const actual = state.expenses.reduce((a,e) => a + expenseBRL(e),0);
+    const allActual = state.expenses.reduce((a,e) => a + expenseBRL(e),0);
+    const sharedActual = state.expenses.filter(e => expenseType(e)==='shared').reduce((a,e) => a + expenseBRL(e),0);
+    const personalActual = state.expenses.filter(e => expenseType(e)==='personal').reduce((a,e) => a + expenseBRL(e),0);
+    const sharedPerPerson = state.expenses.filter(e => expenseType(e)==='shared').reduce((a,e) => a + expensePerPersonBRL(e),0);
     const estimate = state.items.reduce((a,x) => a + Number(x.cost_brl_total || 0),0);
     const budget = Number(state.settings?.budget_brl || 0);
     const travelers = Math.max(1,Number(state.settings?.travelers || 4));
-    const per = actual / travelers;
+    const plannedPerPerson = state.items.reduce((a,x) => a + Number(x.cost_brl_per_person || 0),0) || (estimate / travelers);
     const planned = plannedByCity();
-    const actualCats = actualByCategory();
+    const sharedCats = actualByCategory('shared');
+    const personalCats = actualByCategory('personal');
+    const personalPeople = personalByPerson();
     const jpySpent = state.expenses.filter(e => e.currency === 'JPY').reduce((a,e) => a + Number(e.amount || 0),0);
-    const pct = budget > 0 ? Math.min(100,(actual/budget)*100) : 0;
+    const pct = budget > 0 ? Math.min(100,(sharedActual/budget)*100) : 0;
 
     $('#mainContent').innerHTML = `
       <h1 class="page-title">Custos</h1>
-      <p class="page-subtitle">Planejado na planilha + gastos reais compartilhados.</p>
+      <p class="page-subtitle">Despesas compartilhadas divididas entre os viajantes + gastos pessoais separados.</p>
       <section class="hero">
-        <div class="eyebrow">Gastos em tempo real</div>
-        <h1>${money(actual)}</h1>
-        <div class="muted small">${money(per)} por pessoa • ${state.expenses.length} lançamentos</div>
+        <div class="eyebrow">Custo compartilhado</div>
+        <h1>${money(sharedActual)}</h1>
+        <div class="muted small">${money(sharedPerPerson)} por pessoa • ${state.expenses.filter(e=>expenseType(e)==='shared').length} lançamentos compartilhados</div>
         <div class="kpis">
-          <div class="kpi"><b>${money(estimate)}</b><span>planejado na planilha</span></div>
-          <div class="kpi"><b>${money(budget)}</b><span>orçamento total</span></div>
-          <div class="kpi"><b>${jpy(jpySpent)}</b><span>gastos em iene</span></div>
-          <div class="kpi"><b>${money(Math.max(0,budget-actual))}</b><span>saldo do orçamento</span></div>
+          <div class="kpi"><b>${money(sharedPerPerson)}</b><span>gasto por pessoa</span></div>
+          <div class="kpi"><b>${money(plannedPerPerson)}</b><span>planejado por pessoa</span></div>
+          <div class="kpi"><b>${money(personalActual)}</b><span>gastos pessoais</span></div>
+          <div class="kpi"><b>${money(allActual)}</b><span>total registrado</span></div>
         </div>
       </section>
 
@@ -496,7 +522,9 @@
         <div class="cost-overview">
           <div class="ring" style="--progress:${pct*3.6}deg"><div class="ring-label"><b>${pct.toFixed(0)}%</b><span>do orçamento</span></div></div>
           <div class="overview-copy">
-            <div class="overview-line"><span>Realizado</span><strong>${money(actual)}</strong></div>
+            <div class="overview-line"><span>Compartilhado</span><strong>${money(sharedActual)}</strong></div>
+            <div class="overview-line"><span>Por pessoa</span><strong>${money(sharedPerPerson)}</strong></div>
+            <div class="overview-line"><span>Pessoal</span><strong>${money(personalActual)}</strong></div>
             <div class="overview-line"><span>Planejado</span><strong>${money(estimate)}</strong></div>
             <div class="overview-line"><span>Orçamento</span><strong>${money(budget)}</strong></div>
           </div>
@@ -505,15 +533,26 @@
 
       <div class="section-title"><h2>Planejado por cidade</h2><span class="muted small">dados da planilha</span></div>
       <div class="chart-card">
-        <div class="chart-card-head"><div><h3>Distribuição dos custos previstos</h3><p>Somente itens com valor informado no cronograma.</p></div><div class="chart-total"><b>${money(estimate)}</b><span>TOTAL</span></div></div>
+        <div class="chart-card-head"><div><h3>Distribuição dos custos previstos</h3><p>Valores do cronograma; média planejada de ${money(plannedPerPerson)} por pessoa.</p></div><div class="chart-total"><b>${money(estimate)}</b><span>TOTAL</span></div></div>
         ${planned.length ? bars(planned) : '<div class="empty">Nenhum custo planejado encontrado.</div>'}
       </div>
 
-      <div class="section-title"><h2>Realizado por categoria</h2></div>
-      <div class="chart-card">${actualCats.length ? bars(actualCats) : '<div class="empty">Ainda não há gastos reais. O gráfico acima já usa os valores informados na planilha.</div>'}</div>
+      <div class="section-title"><h2>Compartilhados por categoria</h2></div>
+      <div class="chart-card">${sharedCats.length ? bars(sharedCats) : '<div class="empty">Ainda não há gastos compartilhados lançados.</div>'}</div>
+
+      <div class="section-title"><h2>Gastos pessoais</h2><span class="muted small">não entram na divisão</span></div>
+      <div class="chart-card">
+        <div class="chart-card-head"><div><h3>Pessoal por categoria</h3><p>Compras e despesas individuais registradas pelos viajantes.</p></div><div class="chart-total"><b>${money(personalActual)}</b><span>PESSOAL</span></div></div>
+        ${personalCats.length ? bars(personalCats) : '<div class="empty">Nenhum gasto pessoal registrado ainda.</div>'}
+      </div>
+      ${personalPeople.length ? `<div class="chart-card"><div class="chart-card-head"><div><h3>Pessoal por viajante</h3><p>Total individual de cada participante.</p></div></div>${bars(personalPeople)}</div>` : ''}
 
       <div class="section-title"><h2>Lançamentos</h2><span class="muted small">Cotação ¥: ${Number(state.settings?.exchange_rate_brl_per_jpy || 0).toFixed(3)}</span></div>
-      <div class="expense-list">${state.expenses.map(e => `<button class="expense" data-exp="${e.id}"><span><b>${esc(e.description)}</b><small>${esc(e.category || 'Outros')} • ${esc(e.spent_at || '')}</small></span><strong>${e.currency==='JPY'?jpy(e.amount):money(e.amount)}</strong></button>`).join('') || '<div class="empty">Nenhum gasto registrado ainda.</div>'}</div>`;
+      <div class="expense-list">${state.expenses.map(e => {
+        const personal = expenseType(e)==='personal';
+        const detail = personal ? `Pessoal • ${personName(e.personal_for_id || e.payer_id)}` : `Compartilhado • ${expenseSplitCount(e)} pessoa${expenseSplitCount(e)>1?'s':''} • ${money(expensePerPersonBRL(e))}/pessoa`;
+        return `<button class="expense" data-exp="${e.id}"><span><b>${esc(e.description)}</b><small>${esc(e.category || 'Outros')} • ${esc(e.spent_at || '')}</small><small class="expense-kind ${personal?'personal':'shared'}">${esc(detail)}</small></span><strong>${e.currency==='JPY'?jpy(e.amount):money(e.amount)}</strong></button>`;
+      }).join('') || '<div class="empty">Nenhum gasto registrado ainda.</div>'}</div>`;
 
     $('#addExpense').onclick = () => openExpense();
     $$('[data-exp]').forEach(b => b.onclick = () => openExpense(state.expenses.find(e => String(e.id) === b.dataset.exp)));
@@ -521,19 +560,49 @@
 
   function openExpense(e={}){
     const editing = !!e.id;
+    const travelers = Math.max(1,Number(state.settings?.travelers || 4));
+    const currentType = expenseType(e);
+    const selectedPerson = e.personal_for_id || state.session.user.id;
+    const participants = state.profiles.length ? state.profiles : [state.profile].filter(Boolean);
     modal(`<h2>${editing?'Editar':'Novo'} gasto</h2>
-      <div class="field"><label>Descrição</label><input id="eDesc" value="${esc(e.description || '')}" required></div>
-      <div class="grid2"><div class="field"><label>Categoria</label><select id="eCat">${['Hospedagem','Transporte','Alimentação','Ingressos','Compras','Outros'].map(v => `<option ${e.category===v?'selected':''}>${v}</option>`).join('')}</select></div><div class="field"><label>Data</label><input id="eDate" type="date" value="${esc(e.spent_at || new Date().toISOString().slice(0,10))}"></div></div>
-      <div class="grid2"><div class="field"><label>Moeda</label><select id="eCur"><option ${e.currency==='BRL'?'selected':''}>BRL</option><option ${e.currency==='JPY'?'selected':''}>JPY</option></select></div><div class="field"><label>Valor</label><input id="eAmount" type="number" min="0" step="0.01" value="${Number(e.amount || 0)}"></div></div>
+      <div class="field"><label>Tipo do gasto</label><div class="expense-type-switch"><button type="button" id="typeShared" class="${currentType==='shared'?'active':''}">Compartilhado</button><button type="button" id="typePersonal" class="${currentType==='personal'?'active':''}">Pessoal</button></div></div>
+      <input id="eType" type="hidden" value="${currentType}">
+      <div id="sharedFields" class="${currentType==='shared'?'':'hidden'}">
+        <div class="field"><label>Dividir entre quantas pessoas?</label><input id="eSplit" type="number" min="1" max="${travelers}" step="1" value="${expenseSplitCount(e)}"><div id="splitPreview" class="field-hint">Informe o valor para visualizar o gasto por pessoa.</div></div>
+      </div>
+      <div id="personalFields" class="${currentType==='personal'?'':'hidden'}">
+        <div class="field"><label>De quem é este gasto?</label><select id="ePerson">${participants.map(p => `<option value="${esc(p.id)}" ${String(selectedPerson)===String(p.id)?'selected':''}>${esc(p.display_name || p.email || 'Participante')}</option>`).join('')}</select></div>
+      </div>
+      <div class="field"><label>Com o que gastou?</label><input id="eDesc" value="${esc(e.description || '')}" placeholder="Ex.: jantar, tênis, souvenir..." required></div>
+      <div class="grid2"><div class="field"><label>Categoria</label><select id="eCat">${['Hospedagem','Transporte','Alimentação','Ingressos','Compras','Saúde','Presentes','Eletrônicos','Outros'].map(v => `<option ${e.category===v?'selected':''}>${v}</option>`).join('')}</select></div><div class="field"><label>Data</label><input id="eDate" type="date" value="${esc(e.spent_at || new Date().toISOString().slice(0,10))}"></div></div>
+      <div class="grid2"><div class="field"><label>Moeda</label><select id="eCur"><option ${e.currency==='BRL'?'selected':''}>BRL</option><option ${e.currency==='JPY'?'selected':''}>JPY</option></select></div><div class="field"><label>Valor total</label><input id="eAmount" type="number" min="0" step="0.01" value="${Number(e.amount || 0)}"></div></div>
+      <div class="field"><label>Observação</label><textarea id="eNotes" placeholder="Opcional">${esc(e.notes || '')}</textarea></div>
       <div class="actions">${editing?'<button type="button" id="deleteExp" class="danger">Excluir</button>':''}<button type="button" id="cancel" class="secondary">Cancelar</button><button type="button" id="saveExp" class="primary">Salvar</button></div>`);
+
+    const setType = type => {
+      $('#eType').value=type;
+      $('#typeShared').classList.toggle('active',type==='shared'); $('#typePersonal').classList.toggle('active',type==='personal');
+      $('#sharedFields').classList.toggle('hidden',type!=='shared'); $('#personalFields').classList.toggle('hidden',type!=='personal');
+      updateSplitPreview();
+    };
+    const amountBRLPreview = () => $('#eCur').value==='JPY' ? Number($('#eAmount').value||0)*Number(state.settings?.exchange_rate_brl_per_jpy||.034) : Number($('#eAmount').value||0);
+    const updateSplitPreview = () => {
+      const el=$('#splitPreview'); if(!el || $('#eType').value!=='shared') return;
+      const n=Math.max(1,Number($('#eSplit').value||travelers)); const total=amountBRLPreview();
+      el.innerHTML= total>0 ? `<b>${money(total/n)}</b> por pessoa (${n} ${n===1?'pessoa':'pessoas'})` : 'Informe o valor para visualizar o gasto por pessoa.';
+    };
+    $('#typeShared').onclick=()=>setType('shared'); $('#typePersonal').onclick=()=>setType('personal');
+    $('#eAmount').oninput=updateSplitPreview; $('#eSplit').oninput=updateSplitPreview; $('#eCur').onchange=updateSplitPreview; updateSplitPreview();
 
     $('#cancel').onclick = closeModal;
     $('#saveExp').onclick = async () => {
-      const p = {description:$('#eDesc').value.trim(),category:$('#eCat').value,spent_at:$('#eDate').value,currency:$('#eCur').value,amount:Number($('#eAmount').value || 0),payer_id:state.session.user.id,updated_at:new Date().toISOString()};
-      if(!p.description) return toast('Informe a descrição');
+      const type=$('#eType').value;
+      const p = {description:$('#eDesc').value.trim(),category:$('#eCat').value,spent_at:$('#eDate').value,currency:$('#eCur').value,amount:Number($('#eAmount').value || 0),payer_id:state.session.user.id,notes:$('#eNotes').value.trim()||null,expense_type:type,split_count:type==='shared'?Math.max(1,Number($('#eSplit').value||travelers)):1,personal_for_id:type==='personal'?$('#ePerson').value:null,updated_at:new Date().toISOString()};
+      if(!p.description) return toast('Informe com o que gastou');
+      if(p.amount<=0) return toast('Informe o valor do gasto');
       if(state.demo){
         if(editing) Object.assign(e,p); else state.expenses.unshift({...p,id:uid()});
-        saveDemo(); closeModal(); renderCosts(); toast('Gasto salvo');
+        saveDemo(); closeModal(); renderCosts(); toast(type==='personal'?'Gasto pessoal salvo':'Gasto compartilhado salvo');
       }else{
         const q = editing ? sb.from('expenses').update(p).eq('id',e.id) : sb.from('expenses').insert(p);
         const {error} = await q;

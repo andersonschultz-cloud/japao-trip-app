@@ -86,3 +86,9 @@ A aba `Resumo` contém um `#REF!` no “Total estimado em R$”. Para o app, o v
 ## Premium v3 — filtros e cronograma interativo
 
 Esta versão adiciona filtros em estilo iOS para **data**, **cidade** e **status**, incluindo N/A, Pendente de Agendamento e Pendente de Compra. Os quatro cards do dashboard da Agenda agora são interativos e mostram seus respectivos detalhes. O cronograma também passou a ter CRUD completo: **criar, editar e excluir atividades**. Em modo Supabase, todas essas alterações são refletidas para os demais participantes por Realtime.
+
+## Custos v4 — compartilhado x pessoal
+
+A tela **Custos** separa despesas compartilhadas dos gastos pessoais. Em um gasto compartilhado, informe quantas pessoas participam da divisão; o app calcula e exibe automaticamente o valor por pessoa. Em um gasto pessoal, selecione o viajante responsável e descreva com o que gastou. O dashboard mostra gráficos distintos para despesas compartilhadas por categoria, gastos pessoais por categoria e gastos pessoais por viajante.
+
+Se o banco já foi criado com uma versão anterior, execute novamente `supabase/schema.sql` no SQL Editor. A migração usa `ADD COLUMN IF NOT EXISTS` e preserva os lançamentos existentes, tratando-os como compartilhados por padrão.
