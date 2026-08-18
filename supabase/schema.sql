@@ -1,0 +1,213 @@
+-- Japan 2026 • Schultz Trip
+-- Execute uma vez no SQL Editor do Supabase.
+
+create extension if not exists pgcrypto;
+
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  email text,
+  display_name text,
+  avatar_url text,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.trip_members (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  role text not null default 'member' check (role in ('member','admin')),
+  joined_at timestamptz not null default now()
+);
+
+create table if not exists public.trip_invites (
+  id uuid primary key default gen_random_uuid(),
+  email text not null unique,
+  role text not null default 'member' check (role in ('member','admin')),
+  invited_by uuid references auth.users(id),
+  created_at timestamptz not null default now(),
+  used_at timestamptz
+);
+
+create table if not exists public.trip_settings (
+  id integer primary key default 1 check (id=1),
+  trip_name text not null default 'Japão 2026',
+  travelers integer not null default 4 check (travelers > 0),
+  exchange_rate_brl_per_jpy numeric(12,6) not null default 0.034,
+  budget_brl numeric(14,2) not null default 30000,
+  period_start date not null default '2026-09-25',
+  period_end date not null default '2026-10-14',
+  updated_by uuid references auth.users(id),
+  updated_at timestamptz not null default now()
+);
+
+insert into public.trip_settings(id) values (1) on conflict (id) do nothing;
+
+create table if not exists public.itinerary_items (
+  id uuid primary key default gen_random_uuid(),
+  date date,
+  "day" text,
+  city text,
+  region text,
+  "time" text,
+  activity text not null,
+  address text,
+  notes text,
+  duration text,
+  status text not null default 'N/A',
+  cost_jpy_per_person numeric(14,2) not null default 0,
+  cost_brl_per_person numeric(14,2) not null default 0,
+  cost_brl_total numeric(14,2) not null default 0,
+  sort_order integer not null default 0,
+  updated_by uuid references auth.users(id),
+  updated_at timestamptz not null default now()
+);
+create index if not exists itinerary_date_sort_idx on public.itinerary_items(date,sort_order);
+
+create table if not exists public.expenses (
+  id uuid primary key default gen_random_uuid(),
+  description text not null,
+  category text not null default 'Outros',
+  spent_at date not null default current_date,
+  currency text not null default 'BRL' check (currency in ('BRL','JPY')),
+  amount numeric(14,2) not null check (amount >= 0),
+  payer_id uuid references auth.users(id),
+  notes text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists expenses_spent_at_idx on public.expenses(spent_at desc);
+
+-- Perfil automático para novos usuários.
+create or replace function public.handle_new_user()
+returns trigger language plpgsql security definer set search_path=public as $$
+begin
+  insert into public.profiles(id,email,display_name)
+  values(new.id,new.email,coalesce(new.raw_user_meta_data->>'display_name',split_part(new.email,'@',1)))
+  on conflict(id) do update set email=excluded.email;
+
+  insert into public.trip_members(user_id,role)
+  select new.id, i.role from public.trip_invites i
+  where lower(i.email)=lower(new.email)
+  on conflict(user_id) do nothing;
+
+  update public.trip_invites set used_at=now()
+  where lower(email)=lower(new.email) and used_at is null;
+  return new;
+end $$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert or update of email on auth.users
+for each row execute procedure public.handle_new_user();
+
+-- Funções de autorização sem recursão de RLS.
+create or replace function public.is_trip_member(uid uuid default auth.uid())
+returns boolean language sql stable security definer set search_path=public as $$
+  select exists(select 1 from public.trip_members where user_id=uid);
+$$;
+
+create or replace function public.is_trip_admin(uid uuid default auth.uid())
+returns boolean language sql stable security definer set search_path=public as $$
+  select exists(select 1 from public.trip_members where user_id=uid and role='admin');
+$$;
+
+create or replace function public.is_trip_member_id(uid uuid)
+returns boolean language sql stable security definer set search_path=public as $$
+  select exists(select 1 from public.trip_members where user_id=uid);
+$$;
+
+-- O primeiro usuário autenticado inicializa o grupo como admin.
+create or replace function public.bootstrap_first_member()
+returns boolean language plpgsql security definer set search_path=public as $$
+begin
+  if auth.uid() is null then raise exception 'not authenticated'; end if;
+  if exists(select 1 from public.trip_members where user_id=auth.uid()) then return true; end if;
+  if exists(select 1 from public.trip_members) then raise exception 'not first'; end if;
+  insert into public.trip_members(user_id,role) values(auth.uid(),'admin');
+  return true;
+end $$;
+grant execute on function public.bootstrap_first_member() to authenticated;
+
+-- Permite que um usuário já cadastrado reivindique um convite criado depois.
+create or replace function public.claim_trip_invite()
+returns boolean language plpgsql security definer set search_path=public as $$
+declare mail text; invite_role text;
+begin
+  if auth.uid() is null then return false; end if;
+  select email into mail from auth.users where id=auth.uid();
+  select role into invite_role from public.trip_invites where lower(email)=lower(mail) limit 1;
+  if invite_role is null then return false; end if;
+  insert into public.trip_members(user_id,role) values(auth.uid(),invite_role)
+  on conflict(user_id) do update set role=excluded.role;
+  update public.trip_invites set used_at=coalesce(used_at,now()) where lower(email)=lower(mail);
+  return true;
+end $$;
+grant execute on function public.claim_trip_invite() to authenticated;
+
+alter table public.profiles enable row level security;
+alter table public.trip_members enable row level security;
+alter table public.trip_invites enable row level security;
+alter table public.trip_settings enable row level security;
+alter table public.itinerary_items enable row level security;
+alter table public.expenses enable row level security;
+
+-- Profiles: membros veem somente perfis de outros membros; cada usuário edita o próprio.
+drop policy if exists profiles_read_members on public.profiles;
+create policy profiles_read_members on public.profiles for select to authenticated using (
+  public.is_trip_member() and public.is_trip_member_id(profiles.id)
+);
+drop policy if exists profiles_update_self on public.profiles;
+create policy profiles_update_self on public.profiles for update to authenticated using (id=auth.uid()) with check (id=auth.uid());
+drop policy if exists profiles_insert_self on public.profiles;
+create policy profiles_insert_self on public.profiles for insert to authenticated with check (id=auth.uid());
+
+-- Membership: usuário vê a própria associação; admin vê todas.
+drop policy if exists members_read on public.trip_members;
+create policy members_read on public.trip_members for select to authenticated using (user_id=auth.uid() or public.is_trip_admin());
+drop policy if exists members_admin_write on public.trip_members;
+create policy members_admin_write on public.trip_members for all to authenticated using (public.is_trip_admin()) with check (public.is_trip_admin());
+
+-- Convites: apenas admins.
+drop policy if exists invites_admin_all on public.trip_invites;
+create policy invites_admin_all on public.trip_invites for all to authenticated using (public.is_trip_admin()) with check (public.is_trip_admin());
+
+-- Dados compartilhados: qualquer participante autorizado pode alterar e todos recebem em realtime.
+drop policy if exists settings_members_all on public.trip_settings;
+create policy settings_members_all on public.trip_settings for all to authenticated using (public.is_trip_member()) with check (public.is_trip_member());
+drop policy if exists itinerary_members_all on public.itinerary_items;
+create policy itinerary_members_all on public.itinerary_items for all to authenticated using (public.is_trip_member()) with check (public.is_trip_member());
+drop policy if exists expenses_members_all on public.expenses;
+create policy expenses_members_all on public.expenses for all to authenticated using (public.is_trip_member()) with check (public.is_trip_member());
+
+-- Avatares: bucket público para exibição simples; upload somente na pasta do próprio usuário.
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
+values('avatars','avatars',true,5242880,array['image/jpeg','image/png','image/webp','image/heic','image/heif'])
+on conflict(id) do update set public=true,file_size_limit=5242880,allowed_mime_types=excluded.allowed_mime_types;
+
+drop policy if exists avatar_upload_own on storage.objects;
+create policy avatar_upload_own on storage.objects for insert to authenticated with check (
+  bucket_id='avatars' and public.is_trip_member() and (storage.foldername(name))[1]=auth.uid()::text
+);
+drop policy if exists avatar_update_own on storage.objects;
+create policy avatar_update_own on storage.objects for update to authenticated using (
+  bucket_id='avatars' and public.is_trip_member() and (storage.foldername(name))[1]=auth.uid()::text
+) with check (bucket_id='avatars' and (storage.foldername(name))[1]=auth.uid()::text);
+drop policy if exists avatar_delete_own on storage.objects;
+create policy avatar_delete_own on storage.objects for delete to authenticated using (
+  bucket_id='avatars' and (storage.foldername(name))[1]=auth.uid()::text
+);
+
+-- Realtime
+alter table public.itinerary_items replica identity full;
+alter table public.expenses replica identity full;
+alter table public.trip_settings replica identity full;
+alter table public.profiles replica identity full;
+do $$ begin
+  alter publication supabase_realtime add table public.itinerary_items;
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.expenses;
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.trip_settings;
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.profiles;
+exception when duplicate_object then null; end $$;

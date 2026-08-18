@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+  <meta name="theme-color" content="#07111f" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Japan 2026" />
+  <link rel="apple-touch-icon" href="./assets/icon-192.png" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./styles.css" />
+  <title>Japan 2026 • Schultz Trip</title>
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <header class="topbar glass">
+      <div class="brand">
+        <img src="./assets/logo.jpg" alt="Logo Schultz" class="brand-logo" />
+        <div><strong id="tripTitle">Japan 2026</strong><span id="tripSubtitle">Cronograma colaborativo</span></div>
+      </div>
+      <button id="profileBtn" class="avatar-button" aria-label="Perfil"><span id="profileInitial">S</span></button>
+    </header>
+
+    <main id="mainContent" class="content" aria-live="polite"></main>
+
+    <nav class="bottom-nav glass" aria-label="Navegação principal">
+      <button data-route="agenda" class="nav-btn active"><span>🗓️</span><small>Agenda</small></button>
+      <button data-route="custos" class="nav-btn"><span>💴</span><small>Custos</small></button>
+      <button data-route="pessoas" class="nav-btn"><span>👥</span><small>Pessoas</small></button>
+      <button data-route="ajustes" class="nav-btn"><span>⚙️</span><small>Ajustes</small></button>
+    </nav>
+  </div>
+
+  <dialog id="modal" class="modal"><form method="dialog" id="modalBody"></form></dialog>
+  <div id="toast" class="toast" role="status"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="./config.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,40 @@
+PASS - 191 atividades importadas (191)
+PASS - Período inicial correto (2026-09-25)
+PASS - Período final correto (2026-10-14)
+PASS - Total estimado reconstruído (9193.0)
+PASS - Sequência sem duplicações 
+PASS - Todas as datas em ISO 
+PASS - Arquivo index.html 
+PASS - Arquivo styles.css 
+PASS - Arquivo app.js 
+PASS - Arquivo config.js 
+PASS - Arquivo manifest.json 
+PASS - Arquivo sw.js 
+PASS - Arquivo supabase/schema.sql 
+PASS - Arquivo assets/icon-192.png 
+PASS - Arquivo assets/icon-512.png 
+PASS - Viewport com safe-area 
+PASS - PWA manifest 
+PASS - Safe area iPhone 
+PASS - Integração postgres_changes 
+PASS - Integração itinerary_items 
+PASS - Integração expenses 
+PASS - Integração trip_settings 
+PASS - Integração profiles 
+PASS - Integração avatars 
+PASS - Integração bootstrap_first_member 
+PASS - Integração claim_trip_invite 
+PASS - Sem service_role no config 
+PASS - Schema enable row level security 
+PASS - Schema bootstrap_first_member 
+PASS - Schema claim_trip_invite 
+PASS - Schema storage.buckets 
+PASS - Schema supabase_realtime 
+PASS - Schema is_trip_member_id 
+PASS - Sintaxe JS app.js 
+PASS - Sintaxe JS sw.js 
+PASS - Sintaxe JS config.js 
+PASS - Ícone 192 no manifest 
+PASS - Ícone 512 no manifest 
+
+38/38 verificações aprovadas
