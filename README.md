@@ -82,3 +82,7 @@ A aba `Resumo` contém um `#REF!` no “Total estimado em R$”. Para o app, o v
 - Tela Custos agora mostra imediatamente os valores já existentes no cronograma/planilha, inclusive gráfico por cidade (total planejado de R$ 9.193,00 no arquivo fornecido).
 - Avatar corrigido: seleção com prévia, upload em arquivo versionado no Supabase Storage, atualização do perfil em tempo real e remoção do avatar anterior quando possível.
 - Se o schema antigo já foi executado, execute novamente `supabase/schema.sql`; ele adiciona `avatar_path` com `IF NOT EXISTS` sem apagar os dados existentes.
+
+## Premium v3 — filtros e cronograma interativo
+
+Esta versão adiciona filtros em estilo iOS para **data**, **cidade** e **status**, incluindo N/A, Pendente de Agendamento e Pendente de Compra. Os quatro cards do dashboard da Agenda agora são interativos e mostram seus respectivos detalhes. O cronograma também passou a ter CRUD completo: **criar, editar e excluir atividades**. Em modo Supabase, todas essas alterações são refletidas para os demais participantes por Realtime.

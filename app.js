@@ -26,7 +26,7 @@
 
   const state = {
     route:'agenda', session:null, member:null, profile:null, settings:null,
-    items:[], expenses:[], profiles:[], invites:[], filterDate:'all', filterCity:'all',
+    items:[], expenses:[], profiles:[], invites:[], filterDate:'all', filterCity:'all', filterStatus:'all',
     channel:null, demo:!configured
   };
 
@@ -240,54 +240,86 @@
     return Math.ceil((d - new Date()) / 864e5);
   }
 
+  function normStatus(v){ return String(v || 'N/A').trim().toUpperCase(); }
+
   function filteredItems(){
     return state.items.filter(x =>
       (state.filterDate === 'all' || x.date === state.filterDate) &&
-      (state.filterCity === 'all' || x.city === state.filterCity)
+      (state.filterCity === 'all' || x.city === state.filterCity) &&
+      (state.filterStatus === 'all' || normStatus(x.status) === state.filterStatus)
     );
+  }
+
+  function selectedDateLabel(){
+    return state.filterDate === 'all' ? 'Todos os dias' : fmtDate(state.filterDate);
+  }
+
+  function selectedStatusLabel(){
+    const labels = {
+      all:'Todos os status',
+      'N/A':'N/A',
+      'PENDENTE DE AGENDAMENTO':'Pendente de agendamento',
+      'PENDENTE DE COMPRA':'Pendente de compra',
+      'RESERVADO':'Reservado',
+      'CONFIRMADO':'Confirmado'
+    };
+    return labels[state.filterStatus] || state.filterStatus;
   }
 
   function renderAgenda(){
     const items = filteredItems();
-    const dates = [...new Set(state.items.map(x => x.date).filter(Boolean))];
-    const cities = [...new Set(state.items.map(x => x.city).filter(x => x && x !== '—'))].sort();
-    const pending = state.items.filter(x => String(x.status).startsWith('PENDENTE')).length;
+    const pendingItems = state.items.filter(x => normStatus(x.status).startsWith('PENDENTE'));
+    const pending = pendingItems.length;
     const estimate = state.items.reduce((a,x) => a + Number(x.cost_brl_total || 0),0);
     const c = countdown();
+    const activeFilters = [state.filterDate,state.filterCity,state.filterStatus].filter(v => v !== 'all').length;
 
     let html = `
-      <h1 class="page-title">Roteiro</h1>
-      <p class="page-subtitle">Tudo da viagem em um só lugar.</p>
+      <div class="title-row"><div><h1 class="page-title">Roteiro</h1><p class="page-subtitle">Tudo da viagem em um só lugar.</p></div><button id="newItemTop" class="add-circle" aria-label="Nova atividade">+</button></div>
       <section class="hero">
         <div class="eyebrow">${c>0?`Faltam ${c} dias`:c===0?'É hoje!':'Viagem em andamento / concluída'}</div>
         <h1>${esc(state.settings?.trip_name || 'Japão 2026')}</h1>
         <div class="muted small">${esc(state.settings?.period_start || '')} → ${esc(state.settings?.period_end || '')}</div>
-        <div class="kpis">
-          <div class="kpi"><b>${state.items.length}</b><span>atividades</span></div>
-          <div class="kpi"><b>${pending}</b><span>pendências</span></div>
-          <div class="kpi"><b>${state.settings?.travelers || 4}</b><span>viajantes</span></div>
-          <div class="kpi"><b>${money(estimate)}</b><span>estimado</span></div>
+        <div class="kpis dashboard-kpis">
+          <button class="kpi kpi-button" data-dashboard="activities"><b>${state.items.length}</b><span>atividades</span><em>Ver detalhes ›</em></button>
+          <button class="kpi kpi-button" data-dashboard="pending"><b>${pending}</b><span>pendências</span><em>Ver detalhes ›</em></button>
+          <button class="kpi kpi-button" data-dashboard="travelers"><b>${state.settings?.travelers || 4}</b><span>viajantes</span><em>Ver detalhes ›</em></button>
+          <button class="kpi kpi-button" data-dashboard="estimate"><b>${money(estimate)}</b><span>estimado</span><em>Ver detalhes ›</em></button>
         </div>
-      </section>`;
+      </section>
 
-    html += `<div class="toolbar"><button class="chip ${state.filterDate==='all'?'active':''}" data-date="all">Todos</button>${dates.map(d => `<button class="chip ${state.filterDate===d?'active':''}" data-date="${d}">${fmtDate(d)}</button>`).join('')}</div>`;
-    html += `<div class="toolbar"><button class="chip ${state.filterCity==='all'?'active':''}" data-city="all">Todas cidades</button>${cities.map(c => `<button class="chip ${state.filterCity===c?'active':''}" data-city="${esc(c)}">${esc(c)}</button>`).join('')}</div>`;
+      <div class="section-title filter-title"><h2>Filtrar roteiro</h2>${activeFilters?`<button id="clearFilters" class="linklike">Limpar ${activeFilters}</button>`:''}</div>
+      <section class="filter-panel">
+        <button class="filter-choice" id="dateFilter"><span class="filter-icon">▦</span><span><small>Data</small><b>${esc(selectedDateLabel())}</b></span><i>›</i></button>
+        <button class="filter-choice" id="cityFilter"><span class="filter-icon">⌖</span><span><small>Cidade</small><b>${esc(state.filterCity === 'all' ? 'Todas as cidades' : state.filterCity)}</b></span><i>›</i></button>
+        <button class="filter-choice" id="statusFilter"><span class="filter-icon">✓</span><span><small>Status</small><b>${esc(selectedStatusLabel())}</b></span><i>›</i></button>
+      </section>
+      <div class="result-summary"><span>${items.length} ${items.length===1?'atividade':'atividades'}</span>${activeFilters?'<span>Filtros ativos</span>':''}</div>`;
 
     const groups = Object.groupBy ? Object.groupBy(items,x => x.date || 'sem-data') : items.reduce((a,x) => ((a[x.date || 'sem-data'] ??= []).push(x),a),{});
     for(const [date,arr] of Object.entries(groups)){
-      html += `<section class="day-section"><div class="day-head"><h2>${fmtDate(date)}</h2><span>${esc(arr[0]?.city || '')}</span></div><div class="timeline">${arr.map(itemCard).join('')}</div></section>`;
+      html += `<section class="day-section"><div class="day-head"><h2>${fmtDate(date)}</h2><span>${esc([...new Set(arr.map(x=>x.city).filter(Boolean))].join(' • '))}</span></div><div class="timeline">${arr.map(itemCard).join('')}</div></section>`;
     }
-    if(!items.length) html += `<div class="empty">Nenhuma atividade com esses filtros.</div>`;
+    if(!items.length) html += `<div class="empty">Nenhuma atividade com esses filtros.<br><button id="emptyClear" class="secondary compact">Limpar filtros</button></div>`;
 
     $('#mainContent').innerHTML = html;
-    $$('[data-date]').forEach(b => b.onclick = () => {state.filterDate=b.dataset.date;renderAgenda();});
-    $$('[data-city]').forEach(b => b.onclick = () => {state.filterCity=b.dataset.city;renderAgenda();});
+    $('#newItemTop').onclick = () => openItem();
+    $('#dateFilter').onclick = openDateFilter;
+    $('#cityFilter').onclick = openCityFilter;
+    $('#statusFilter').onclick = openStatusFilter;
+    if($('#clearFilters')) $('#clearFilters').onclick = clearAgendaFilters;
+    if($('#emptyClear')) $('#emptyClear').onclick = clearAgendaFilters;
+    $$('[data-dashboard]').forEach(b => b.onclick = () => openDashboardDetail(b.dataset.dashboard));
     $$('[data-edit-item]').forEach(b => b.onclick = () => openItem(state.items.find(x => String(x.id) === b.dataset.editItem)));
   }
 
+  function clearAgendaFilters(){
+    state.filterDate='all'; state.filterCity='all'; state.filterStatus='all'; renderAgenda();
+  }
+
   function itemCard(x){
-    const status = String(x.status || 'N/A');
-    const cls = status.toLowerCase().includes('reservado') || status.toLowerCase().includes('confirmado') ? 'reservado' : status.toLowerCase().includes('pendente') ? 'pendente' : '';
+    const status = normStatus(x.status);
+    const cls = status.includes('RESERVADO') || status.includes('CONFIRMADO') ? 'reservado' : status.includes('PENDENTE') ? 'pendente' : '';
     return `<article class="item-card">
       <div class="item-top"><span class="time">${esc(x.time || '—')}</span><span class="status ${cls}">${esc(status)}</span></div>
       <h3>${esc(x.activity)}</h3>
@@ -297,24 +329,114 @@
     </article>`;
   }
 
-  function openItem(x){
-    if(!x) return;
-    modal(`<h2>Editar atividade</h2>
-      <div class="grid2"><div class="field"><label>Data</label><input id="iDate" type="date" value="${esc(x.date)}"></div><div class="field"><label>Horário</label><input id="iTime" value="${esc(x.time)}"></div></div>
-      <div class="field"><label>Atividade</label><input id="iActivity" value="${esc(x.activity)}"></div>
-      <div class="grid2"><div class="field"><label>Cidade</label><input id="iCity" value="${esc(x.city)}"></div><div class="field"><label>Região</label><input id="iRegion" value="${esc(x.region)}"></div></div>
-      <div class="field"><label>Endereço</label><input id="iAddress" value="${esc(x.address)}"></div>
-      <div class="field"><label>Observações</label><textarea id="iNotes">${esc(x.notes)}</textarea></div>
-      <div class="grid2"><div class="field"><label>Status</label><select id="iStatus">${['N/A','PENDENTE DE AGENDAMENTO','PENDENTE DE COMPRA','RESERVADO','CONFIRMADO'].map(v => `<option ${x.status===v?'selected':''}>${v}</option>`).join('')}</select></div><div class="field"><label>Custo total R$</label><input id="iCost" type="number" step="0.01" value="${Number(x.cost_brl_total || 0)}"></div></div>
-      <div class="actions"><button type="button" id="cancel" class="secondary">Cancelar</button><button type="button" id="saveItem" class="primary">Salvar</button></div>`);
+  function openDateFilter(){
+    const dates = [...new Set(state.items.map(x => x.date).filter(Boolean))].sort();
+    const counts = state.items.reduce((a,x)=>{ if(x.date) a[x.date]=(a[x.date]||0)+1; return a; },{});
+    modal(`<div class="sheet-head"><div><span class="eyebrow">FILTRO</span><h2>Escolha o dia</h2></div><button type="button" id="closeSheet" class="sheet-close">×</button></div>
+      <button class="select-all ${state.filterDate==='all'?'selected':''}" data-pick-date="all"><span>Todo o roteiro</span><b>${state.items.length} atividades</b></button>
+      <div class="date-picker-grid">${dates.map(d=>{
+        const dt=new Date(d+'T12:00:00');
+        const wd=dt.toLocaleDateString('pt-BR',{weekday:'short'}).replace('.','');
+        const day=dt.toLocaleDateString('pt-BR',{day:'2-digit'});
+        const mon=dt.toLocaleDateString('pt-BR',{month:'short'}).replace('.','');
+        return `<button class="date-tile ${state.filterDate===d?'selected':''}" data-pick-date="${d}"><small>${esc(wd)}</small><strong>${day}</strong><span>${esc(mon)}</span><em>${counts[d]||0}</em></button>`;
+      }).join('')}</div>`);
+    $('#closeSheet').onclick=closeModal;
+    $$('[data-pick-date]').forEach(b=>b.onclick=()=>{state.filterDate=b.dataset.pickDate;closeModal();renderAgenda();});
+  }
+
+  function openCityFilter(){
+    const cities = [...new Set(state.items.map(x => x.city).filter(x => x && x !== '—'))].sort();
+    const counts = state.items.reduce((a,x)=>{ if(x.city && x.city!=='—') a[x.city]=(a[x.city]||0)+1; return a; },{});
+    modal(`<div class="sheet-head"><div><span class="eyebrow">FILTRO</span><h2>Escolha a cidade</h2></div><button type="button" id="closeSheet" class="sheet-close">×</button></div>
+      <div class="option-list"><button class="option-row ${state.filterCity==='all'?'selected':''}" data-pick-city="all"><span><b>Todas as cidades</b><small>Mostrar roteiro completo</small></span><strong>${state.items.length}</strong></button>
+      ${cities.map(city=>`<button class="option-row ${state.filterCity===city?'selected':''}" data-pick-city="${esc(city)}"><span><b>${esc(city)}</b><small>${counts[city]} ${counts[city]===1?'atividade':'atividades'}</small></span><strong>›</strong></button>`).join('')}</div>`);
+    $('#closeSheet').onclick=closeModal;
+    $$('[data-pick-city]').forEach(b=>b.onclick=()=>{state.filterCity=b.dataset.pickCity;closeModal();renderAgenda();});
+  }
+
+  function openStatusFilter(){
+    const opts=[
+      ['all','Todos os status','Sem filtro de situação'],
+      ['N/A','N/A','Itens sem ação necessária'],
+      ['PENDENTE DE AGENDAMENTO','Pendente de agendamento','Reservas e horários a definir'],
+      ['PENDENTE DE COMPRA','Pendente de compra','Ingressos e itens a comprar'],
+      ['RESERVADO','Reservado','Itens já reservados'],
+      ['CONFIRMADO','Confirmado','Itens confirmados']
+    ];
+    modal(`<div class="sheet-head"><div><span class="eyebrow">FILTRO</span><h2>Status da atividade</h2></div><button type="button" id="closeSheet" class="sheet-close">×</button></div>
+      <div class="option-list">${opts.map(([v,l,d])=>{
+        const count=v==='all'?state.items.length:state.items.filter(x=>normStatus(x.status)===v).length;
+        return `<button class="option-row ${state.filterStatus===v?'selected':''}" data-pick-status="${v}"><span><b>${l}</b><small>${d}</small></span><strong>${count}</strong></button>`;
+      }).join('')}</div>`);
+    $('#closeSheet').onclick=closeModal;
+    $$('[data-pick-status]').forEach(b=>b.onclick=()=>{state.filterStatus=b.dataset.pickStatus;closeModal();renderAgenda();});
+  }
+
+  function dashboardList(items, empty='Nenhum item encontrado.'){
+    return items.length ? `<div class="dashboard-list">${items.map(x=>`<button class="dashboard-row" data-dash-item="${esc(x.id)}"><span><b>${esc(x.activity)}</b><small>${esc(fmtDate(x.date))} • ${esc(x.city||x.region||'')}</small></span><strong>${esc(x.time||'—')}</strong></button>`).join('')}</div>` : `<div class="empty">${empty}</div>`;
+  }
+
+  function openDashboardDetail(type){
+    const estimate = state.items.reduce((a,x)=>a+Number(x.cost_brl_total||0),0);
+    if(type==='activities'){
+      modal(`<div class="sheet-head"><div><span class="eyebrow">DASHBOARD</span><h2>${state.items.length} atividades</h2></div><button id="closeSheet" class="sheet-close">×</button></div>${dashboardList(state.items.slice().sort((a,b)=>String(a.date).localeCompare(String(b.date)) || Number(a.sort_order||0)-Number(b.sort_order||0)))}`);
+    }else if(type==='pending'){
+      const p=state.items.filter(x=>normStatus(x.status).startsWith('PENDENTE'));
+      const ag=p.filter(x=>normStatus(x.status)==='PENDENTE DE AGENDAMENTO').length;
+      const cp=p.filter(x=>normStatus(x.status)==='PENDENTE DE COMPRA').length;
+      modal(`<div class="sheet-head"><div><span class="eyebrow">DASHBOARD</span><h2>${p.length} pendências</h2></div><button id="closeSheet" class="sheet-close">×</button></div><div class="mini-kpis"><button data-pending-filter="PENDENTE DE AGENDAMENTO"><b>${ag}</b><span>agendamentos</span></button><button data-pending-filter="PENDENTE DE COMPRA"><b>${cp}</b><span>compras</span></button></div>${dashboardList(p,'Nenhuma pendência 🎉')}`);
+    }else if(type==='travelers'){
+      const members=state.profiles;
+      modal(`<div class="sheet-head"><div><span class="eyebrow">DASHBOARD</span><h2>Viajantes</h2></div><button id="closeSheet" class="sheet-close">×</button></div><div class="person-grid">${members.map(p=>`<div class="person">${p.avatar_url?`<img class="person-avatar" src="${esc(p.avatar_url)}" alt="${esc(p.display_name||'Participante')}">`:`<div class="person-avatar">${esc((p.display_name||p.email||'?')[0].toUpperCase())}</div>`}<div class="grow"><b>${esc(p.display_name||'Sem nome')}</b><div class="small muted">${esc(p.email||'')}</div></div>${p.id===state.session.user.id?'<span class="role">Você</span>':''}</div>`).join('') || '<div class="empty">Nenhum viajante carregado.</div>'}</div>`);
+    }else if(type==='estimate'){
+      const rows=plannedByCity();
+      modal(`<div class="sheet-head"><div><span class="eyebrow">DASHBOARD</span><h2>Custo estimado</h2></div><button id="closeSheet" class="sheet-close">×</button></div><div class="big-value">${money(estimate)}<small>planejado no cronograma</small></div><div class="chart-card flat">${rows.length?bars(rows):'<div class="empty">Sem custos informados.</div>'}</div>`);
+    }
+    if($('#closeSheet')) $('#closeSheet').onclick=closeModal;
+    $$('[data-dash-item]').forEach(b=>b.onclick=()=>{const x=state.items.find(i=>String(i.id)===b.dataset.dashItem);closeModal();setTimeout(()=>openItem(x),120);});
+    $$('[data-pending-filter]').forEach(b=>b.onclick=()=>{state.filterStatus=b.dataset.pendingFilter;closeModal();renderAgenda();});
+  }
+
+  function nextSortOrder(date){
+    const same=state.items.filter(x=>x.date===date).map(x=>Number(x.sort_order||0));
+    return same.length?Math.max(...same)+1:1;
+  }
+
+  function openItem(x=null){
+    const editing=!!x?.id;
+    const base=x || {date:state.filterDate!=='all'?state.filterDate:(state.settings?.period_start||defaults.period_start),time:'',activity:'',city:state.filterCity!=='all'?state.filterCity:'',region:'',address:'',notes:'',duration:'',status:'N/A',cost_brl_total:0};
+    modal(`<div class="sheet-head"><div><span class="eyebrow">CRONOGRAMA</span><h2>${editing?'Editar atividade':'Nova atividade'}</h2></div><button type="button" id="cancel" class="sheet-close">×</button></div>
+      <div class="grid2"><div class="field"><label>Data</label><input id="iDate" type="date" value="${esc(base.date||'')}"></div><div class="field"><label>Horário</label><input id="iTime" placeholder="09:00" value="${esc(base.time||'')}"></div></div>
+      <div class="field"><label>Atividade</label><input id="iActivity" placeholder="Ex.: Visitar Tokyo Skytree" value="${esc(base.activity||'')}"></div>
+      <div class="grid2"><div class="field"><label>Cidade</label><input id="iCity" placeholder="Tokyo" value="${esc(base.city||'')}"></div><div class="field"><label>Região</label><input id="iRegion" placeholder="Asakusa" value="${esc(base.region||'')}"></div></div>
+      <div class="field"><label>Duração</label><input id="iDuration" placeholder="Ex.: 2h" value="${esc(base.duration||'')}"></div>
+      <div class="field"><label>Endereço</label><input id="iAddress" value="${esc(base.address||'')}"></div>
+      <div class="field"><label>Observações</label><textarea id="iNotes">${esc(base.notes||'')}</textarea></div>
+      <div class="grid2"><div class="field"><label>Status</label><select id="iStatus">${['N/A','PENDENTE DE AGENDAMENTO','PENDENTE DE COMPRA','RESERVADO','CONFIRMADO'].map(v => `<option ${normStatus(base.status)===v?'selected':''}>${v}</option>`).join('')}</select></div><div class="field"><label>Custo total R$</label><input id="iCost" type="number" min="0" step="0.01" value="${Number(base.cost_brl_total || 0)}"></div></div>
+      <div class="actions item-actions">${editing?'<button type="button" id="deleteItem" class="danger">Excluir</button>':''}<span class="actions-spacer"></span><button type="button" id="saveItem" class="primary">${editing?'Salvar':'Criar atividade'}</button></div>`);
     $('#cancel').onclick = closeModal;
     $('#saveItem').onclick = async () => {
-      const patch = {date:$('#iDate').value,time:$('#iTime').value,activity:$('#iActivity').value,city:$('#iCity').value,region:$('#iRegion').value,address:$('#iAddress').value,notes:$('#iNotes').value,status:$('#iStatus').value,cost_brl_total:Number($('#iCost').value || 0),updated_at:new Date().toISOString(),updated_by:state.session.user.id};
-      if(state.demo){ Object.assign(x,patch); saveDemo(); closeModal(); render(); toast('Atividade atualizada'); }
-      else{
-        const {error} = await sb.from('itinerary_items').update(patch).eq('id',x.id);
-        if(error) toast(error.message); else{ closeModal(); toast('Atualizado para todos'); }
+      const activity=$('#iActivity').value.trim();
+      const date=$('#iDate').value;
+      if(!activity) return toast('Informe o nome da atividade');
+      if(!date) return toast('Informe a data');
+      const patch = {date,time:$('#iTime').value.trim(),activity,city:$('#iCity').value.trim(),region:$('#iRegion').value.trim(),duration:$('#iDuration').value.trim(),address:$('#iAddress').value.trim(),notes:$('#iNotes').value.trim(),status:$('#iStatus').value,cost_brl_total:Number($('#iCost').value || 0),updated_at:new Date().toISOString(),updated_by:state.session.user.id};
+      if(!editing) patch.sort_order=nextSortOrder(date);
+      if(state.demo){
+        if(editing) Object.assign(x,patch); else state.items.push({...patch,id:uid()});
+        state.items.sort((a,b)=>String(a.date).localeCompare(String(b.date)) || Number(a.sort_order||0)-Number(b.sort_order||0));
+        saveDemo(); closeModal(); renderAgenda(); toast(editing?'Atividade atualizada':'Atividade criada');
+      } else {
+        const q=editing?sb.from('itinerary_items').update(patch).eq('id',x.id):sb.from('itinerary_items').insert(patch);
+        const {error}=await q;
+        if(error) toast(error.message); else{closeModal();toast(editing?'Atualizado para todos':'Atividade criada para todos');}
       }
+    };
+    if(editing) $('#deleteItem').onclick=async()=>{
+      if(!confirm(`Excluir “${x.activity}”?`)) return;
+      if(state.demo){state.items=state.items.filter(i=>i.id!==x.id);saveDemo();closeModal();renderAgenda();toast('Atividade excluída');}
+      else{const {error}=await sb.from('itinerary_items').delete().eq('id',x.id);if(error)toast(error.message);else{closeModal();toast('Atividade excluída para todos');}}
     };
   }
 
