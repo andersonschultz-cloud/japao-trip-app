@@ -75,8 +75,16 @@ ok('Reset por e-mail usa redirect', 'resetPasswordForEmail(email,{redirectTo})' 
 ok('PASSWORD_RECOVERY tratado', "event==='PASSWORD_RECOVERY'" in app)
 ok('Nova senha via updateUser', 'sb.auth.updateUser({password:a})' in app)
 ok('Manifest é reutilizável Schultz Trip', manifest.get('name')=='Schultz Trip' and manifest.get('short_name')=='Schultz Trip')
-ok('Cache PWA v6', "schultz-trip-v6-hub" in sw)
+ok('Cache PWA v7', "schultz-trip-v7-ios-mobile" in sw)
 ok('Cache de câmbio genérico', 'schultz-trip-rates-v1' in app)
+ok('Viewport iPhone usa viewport-fit sem bloquear zoom', 'viewport-fit=cover' in html and 'user-scalable=no' not in html)
+ok('HTML e body bloqueiam overflow horizontal', 'html{' in css and 'overflow-x:hidden' in css and 'overflow-x:clip' in css)
+ok('Formulários iPhone evitam zoom automático', 'input,select,textarea{font-size:16px}' in css)
+ok('Grid de formulário reflow em tela móvel', '@media (max-width:520px)' in css and '.grid2{grid-template-columns:minmax(0,1fr)}' in css)
+ok('Modal respeita largura e safe-area', 'max-width:calc(100% - 20px)' in css and 'env(safe-area-inset-bottom)' in css)
+ok('Bottom nav respeita safe-area lateral', 'left:max(6px, env(safe-area-inset-left))' in css and 'right:max(6px, env(safe-area-inset-right))' in css)
+ok('Gráfico reflow sem scroll horizontal', '.chart-row>strong{grid-column:2;grid-row:1' in css and '.chart-row>.bar{grid-column:1/-1;grid-row:2' in css)
+
 
 node=subprocess.run(['node','--check',str(ROOT/'app.js')],capture_output=True,text=True)
 ok('JavaScript passa node --check', node.returncode==0)

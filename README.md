@@ -1,16 +1,21 @@
-# Schultz Trip — Premium v6
+# Schultz Trip — Premium v7
 
 Aplicativo PWA colaborativo para viagens, otimizado para iPhone e GitHub Pages. A marca fica como **Schultz Trip**, enquanto o nome da viagem é um parâmetro compartilhado e editável (por exemplo: `Japão 2026`, `Europa 2027`, `Chile 2028`).
 
-## O que mudou na v6
+## O que mudou na v7
 
+
+- **Compatibilidade iPhone/Safari reforçada**: removido overflow horizontal, grids e formulários passam a reflow em uma coluna quando necessário, modais respeitam safe-area e todos os cards ficam contidos na largura da tela.
+- Campos de formulário usam 16 px no iPhone para evitar zoom automático do Safari.
+- Navegação inferior respeita recortes/safe-area em retrato e paisagem.
+- Gráficos e cards financeiros foram reorganizados em telas estreitas para não exigir arrastar a página lateralmente.
 - **Nome da viagem personalizável** em `Ajustes → Identidade da viagem`.
 - Novas abas **Hospedagens** e **Transportes**, alimentadas pela `CRONOGRAMA OFICIAL.xlsx`.
 - Relação por **data + cidade**: em cada dia do roteiro aparecem atalhos para hospedagem, transportes e gastos relacionados. Os cards de hospedagem e transporte também levam de volta ao roteiro e aos custos.
 - **Indicador do Supabase** no topo: verde = conectado/Realtime; vermelho = offline/não configurado; amarelo = conectando.
 - Administração de participantes: o admin pode definir **e-mail + senha temporária**, criar/atualizar a conta e gerar um **link de acesso/troca de senha**.
 - Botão **Lembrar senha** no login. O fluxo usa o e-mail de recuperação do Supabase e, ao voltar ao app, solicita a nova senha.
-- O cache do PWA foi atualizado para `schultz-trip-v6-hub`.
+- O cache do PWA foi atualizado para `schultz-trip-v7-ios-mobile`.
 
 ## Base oficial incluída
 
