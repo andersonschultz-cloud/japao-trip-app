@@ -1,5 +1,5 @@
--- Japan 2026 • Schultz Trip
--- Execute uma vez no SQL Editor do Supabase.
+-- Schultz Trip • schema v6
+-- Execute/atualize no SQL Editor do Supabase. Mantém dados existentes e adiciona as estruturas novas.
 
 create extension if not exists pgcrypto;
 
@@ -238,11 +238,110 @@ create policy avatar_delete_own on storage.objects for delete to authenticated u
   bucket_id='avatars' and (storage.foldername(name))[1]=auth.uid()::text
 );
 
+-- v6: relacionamento entre despesas, hospedagens e transportes.
+alter table public.expenses add column if not exists related_type text;
+alter table public.expenses add column if not exists related_source_row integer;
+alter table public.expenses add column if not exists related_city text;
+alter table public.expenses add column if not exists related_date_start date;
+alter table public.expenses add column if not exists related_date_end date;
+create index if not exists expenses_related_idx on public.expenses(related_type,related_source_row);
+create index if not exists expenses_related_city_dates_idx on public.expenses(related_city,related_date_start,related_date_end);
+
+create table if not exists public.lodgings (
+  id uuid primary key default gen_random_uuid(),
+  city text,
+  period_label text,
+  name text not null,
+  address text,
+  check_info text,
+  phone text,
+  notes text,
+  url text,
+  cancellation text,
+  rules text,
+  platform text,
+  status text,
+  check_in date,
+  check_out date,
+  related_expense_source_row integer,
+  source_file text,
+  source_row integer,
+  updated_by uuid references auth.users(id),
+  updated_at timestamptz not null default now()
+);
+alter table public.lodgings add column if not exists period_label text;
+alter table public.lodgings add column if not exists cancellation text;
+alter table public.lodgings add column if not exists rules text;
+alter table public.lodgings add column if not exists platform text;
+alter table public.lodgings add column if not exists status text;
+alter table public.lodgings add column if not exists check_in date;
+alter table public.lodgings add column if not exists check_out date;
+alter table public.lodgings add column if not exists related_expense_source_row integer;
+alter table public.lodgings add column if not exists source_file text;
+alter table public.lodgings add column if not exists source_row integer;
+create index if not exists lodgings_dates_idx on public.lodgings(check_in,check_out);
+create index if not exists lodgings_city_idx on public.lodgings(city);
+create index if not exists lodgings_source_idx on public.lodgings(source_file,source_row);
+
+create table if not exists public.transports (
+  id uuid primary key default gen_random_uuid(),
+  date date,
+  "time" text,
+  origin text not null,
+  destination text not null,
+  departure text,
+  arrival text,
+  mode text,
+  service text,
+  duration text,
+  fare_jpy_per_person text,
+  fare_jpy_total text,
+  reservation_required text,
+  advance_purchase text,
+  official_url text,
+  notes text,
+  sort_order integer not null default 0,
+  source_file text,
+  source_row integer,
+  updated_by uuid references auth.users(id),
+  updated_at timestamptz not null default now()
+);
+alter table public.transports add column if not exists "time" text;
+alter table public.transports add column if not exists departure text;
+alter table public.transports add column if not exists arrival text;
+alter table public.transports add column if not exists mode text;
+alter table public.transports add column if not exists service text;
+alter table public.transports add column if not exists duration text;
+alter table public.transports add column if not exists fare_jpy_per_person text;
+alter table public.transports add column if not exists fare_jpy_total text;
+alter table public.transports add column if not exists reservation_required text;
+alter table public.transports add column if not exists advance_purchase text;
+alter table public.transports add column if not exists official_url text;
+alter table public.transports add column if not exists notes text;
+alter table public.transports add column if not exists sort_order integer not null default 0;
+alter table public.transports add column if not exists source_file text;
+alter table public.transports add column if not exists source_row integer;
+create index if not exists transports_date_sort_idx on public.transports(date,sort_order);
+create index if not exists transports_source_idx on public.transports(source_file,source_row);
+
+alter table public.lodgings enable row level security;
+alter table public.transports enable row level security;
+
+drop policy if exists lodgings_members_all on public.lodgings;
+create policy lodgings_members_all on public.lodgings for all to authenticated
+using (public.is_trip_member()) with check (public.is_trip_member());
+
+drop policy if exists transports_members_all on public.transports;
+create policy transports_members_all on public.transports for all to authenticated
+using (public.is_trip_member()) with check (public.is_trip_member());
+
 -- Realtime
 alter table public.itinerary_items replica identity full;
 alter table public.expenses replica identity full;
 alter table public.trip_settings replica identity full;
 alter table public.profiles replica identity full;
+alter table public.lodgings replica identity full;
+alter table public.transports replica identity full;
 do $$ begin
   alter publication supabase_realtime add table public.itinerary_items;
 exception when duplicate_object then null; end $$;
@@ -254,4 +353,10 @@ do $$ begin
 exception when duplicate_object then null; end $$;
 do $$ begin
   alter publication supabase_realtime add table public.profiles;
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.lodgings;
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter publication supabase_realtime add table public.transports;
 exception when duplicate_object then null; end $$;

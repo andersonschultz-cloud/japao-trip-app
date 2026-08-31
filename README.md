@@ -1,88 +1,169 @@
-# Japan 2026 • Schultz Trip — Premium v5
+# Schultz Trip — Premium v6
 
-Aplicativo mobile-first/PWA baseado na planilha **CRONOGRAMA OFICIAL.xlsx**. Esta versão contém **186 atividades** do cronograma oficial, período de **23/09/2026 a 14/10/2026**, e **11 despesas** com valor informado, somando **R$ 48.381,30**.
+Aplicativo PWA colaborativo para viagens, otimizado para iPhone e GitHub Pages. A marca fica como **Schultz Trip**, enquanto o nome da viagem é um parâmetro compartilhado e editável (por exemplo: `Japão 2026`, `Europa 2027`, `Chile 2028`).
 
-## Principais recursos
+## O que mudou na v6
 
-- Agenda colaborativa com filtros iOS por data, cidade e status.
-- Dashboard interativo: atividades, pendências, viajantes e custos.
-- CRUD do cronograma: criar, editar e excluir atividades.
-- Preservação de endereço, link, observações, duração e status da planilha.
-- Custos compartilhados e gastos pessoais separados.
-- Divisão de um gasto por **viajantes específicos**, não apenas por quantidade.
-- Gráfico de gasto compartilhado por categoria e por viajante.
-- Gráficos de gastos pessoais por categoria e por viajante.
-- Conversor de moedas **BRL / USD / JPY** com cotação online.
-- Snapshot da taxa usada em despesas lançadas em USD/JPY para evitar que um gasto antigo mude quando a cotação futura mudar.
-- Supabase Auth, RLS, Realtime e Storage para avatares.
-- PWA otimizado para iPhone, com safe area e ícones próprios.
+- **Nome da viagem personalizável** em `Ajustes → Identidade da viagem`.
+- Novas abas **Hospedagens** e **Transportes**, alimentadas pela `CRONOGRAMA OFICIAL.xlsx`.
+- Relação por **data + cidade**: em cada dia do roteiro aparecem atalhos para hospedagem, transportes e gastos relacionados. Os cards de hospedagem e transporte também levam de volta ao roteiro e aos custos.
+- **Indicador do Supabase** no topo: verde = conectado/Realtime; vermelho = offline/não configurado; amarelo = conectando.
+- Administração de participantes: o admin pode definir **e-mail + senha temporária**, criar/atualizar a conta e gerar um **link de acesso/troca de senha**.
+- Botão **Lembrar senha** no login. O fluxo usa o e-mail de recuperação do Supabase e, ao voltar ao app, solicita a nova senha.
+- O cache do PWA foi atualizado para `schultz-trip-v6-hub`.
 
-## 1. Configurar o Supabase
+## Base oficial incluída
 
-1. Crie o projeto no Supabase.
-2. Abra **SQL Editor** e execute todo o arquivo `supabase/schema.sql`.
-3. Em Authentication, mantenha Email/Password habilitado.
-4. Copie a **Project URL** e a chave pública `anon`/`publishable`.
-5. Preencha `config.js`.
+O arquivo `data/cronograma.json` já contém a base tratada da planilha oficial, incluindo roteiro, despesas, hospedagens, transportes, links oficiais e os e-mails dos participantes usados na tela Pessoas.
+
+> Dados sensíveis que não são necessários para autenticação (documentos, passaporte etc.) não são colocados no JSON público do GitHub Pages.
+
+## 1. Atualizar o banco Supabase
+
+Abra **Supabase → SQL Editor**, cole o conteúdo de:
+
+`supabase/schema.sql`
+
+e execute o script. Ele é incremental: cria as novas tabelas/colunas e políticas sem exigir que você recrie o projeto.
+
+A v6 acrescenta principalmente:
+
+- `lodgings`
+- `transports`
+- campos de relacionamento em `expenses`
+- RLS para as duas novas tabelas
+- Realtime para hospedagens e transportes
+
+## 2. Configurar o frontend
+
+Edite `config.js`:
 
 ```js
 window.APP_CONFIG = {
   supabaseUrl: 'https://SEU-PROJETO.supabase.co',
-  supabaseAnonKey: 'SUA_CHAVE_PUBLICA',
-  appName: 'Japan 2026 • Schultz Trip'
+  supabaseAnonKey: 'SUA_CHAVE_PUBLICAVEL_OU_ANON',
+  appName: 'Schultz Trip',
+  userAdminFunction: 'manage-travel-user'
 };
 ```
 
-Nunca publique a chave `service_role` no GitHub.
+Use apenas a **Publishable key** ou a chave `anon` legada no GitHub Pages.
 
-## 2. Carregar a base oficial
+**Nunca** coloque uma Secret key ou `service_role` no `config.js`, no GitHub ou em qualquer JavaScript entregue ao navegador.
 
-O arquivo `data/cronograma.json` já contém a base convertida da planilha oficial.
+## 3. Publicar a função administrativa de usuários
 
-- Supabase novo: abra **Ajustes → Base oficial → Importar se estiver vazio**.
-- Supabase com cronograma antigo: use **Substituir cronograma oficial**. A ação pede confirmação, substitui o cronograma e reimporta as despesas oficiais. Gastos pessoais existentes são preservados.
+Criar usuários e gerar links de recuperação é uma operação administrativa. Por segurança, ela fica em uma **Supabase Edge Function**, e não no JavaScript público.
 
-## 3. Conversão BRL / USD / JPY
+A função já está no pacote:
 
-O app usa a **Frankfurter API v2**, que não exige API key:
+`supabase/functions/manage-travel-user/index.ts`
 
-- `https://api.frankfurter.dev/v2/rate/BRL/USD`
-- `https://api.frankfurter.dev/v2/rate/BRL/JPY`
+E a configuração está em:
 
-Se a conexão falhar, o app usa a última cotação salva no navegador. Se ainda não houver cotação salva, utiliza as referências da planilha: **R$/¥ 0,034** e **R$/US$ 5,40**.
+`supabase/config.toml`
 
-Ao lançar um gasto em USD ou JPY, a taxa BRL por unidade usada naquele momento é salva no registro (`rate_brl_per_unit`).
+Com a Supabase CLI instalada:
 
-## 4. Divisão de despesas
+```bash
+supabase login
+supabase link --project-ref SEU_PROJECT_REF
+supabase functions deploy manage-travel-user --no-verify-jwt
+```
 
-Em um gasto **Compartilhado**, selecione exatamente os viajantes que participam. O app divide o valor igualmente somente entre os selecionados e atualiza o gráfico “Gasto por viajante”.
+A função valida a sessão recebida e só executa se o usuário estiver com `role = admin` em `trip_members`. A chave administrativa permanece no ambiente seguro da Edge Function.
 
-Em um gasto **Pessoal**, escolha a pessoa responsável. Esse valor não entra na divisão compartilhada e aparece nos gráficos pessoais.
+## 4. Configurar a URL do GitHub Pages no Auth
 
-## 5. Publicar no GitHub Pages
+No Supabase, vá em:
 
-Suba o conteúdo desta pasta para a raiz do repositório. Em **Settings → Pages**, selecione **Deploy from a branch**, branch `main` e `/ (root)`.
+**Authentication → URL Configuration**
 
-O projeto não exige build ou servidor próprio.
+Configure:
 
-## 6. Instalar no iPhone
+- **Site URL:** a URL do seu app publicado.
+- **Redirect URLs:** inclua a mesma URL do GitHub Pages.
 
-Abra a URL no Safari e use **Compartilhar → Adicionar à Tela de Início**. O pacote já inclui manifest, Apple Touch Icon, safe areas e Service Worker.
+Exemplo:
 
-## Estrutura
+```text
+https://SEU-USUARIO.github.io/SEU-REPOSITORIO/
+```
 
-- `index.html` — shell da aplicação.
-- `styles.css` — visual premium/mobile-first.
-- `app.js` — agenda, filtros, custos, câmbio, perfis e Supabase.
-- `data/cronograma.json` — base oficial convertida.
-- `supabase/schema.sql` — tabelas, migrações, RLS, Realtime e Storage.
-- `assets/` — logo e ícones.
-- `tests/TEST_REPORT_V5.md` — validações desta versão.
+Isso é necessário para que os links de convite/recuperação retornem corretamente ao aplicativo.
 
-## Base oficial importada
+## 5. Sincronizar a planilha oficial
 
-- 186 atividades com conteúdo na coluna “Atividade”.
-- 11 despesas com valor final maior que zero.
-- Total oficial das despesas: **R$ 48.381,30**.
-- Status encontrados: **N/A**, **PENDENTE DE AGENDAMENTO**, **PENDENTE DE COMPRA** e **RESERVADO**.
-- Período detectado no cronograma: **23/09/2026 a 14/10/2026**.
+Depois de executar o novo schema e entrar como administrador:
+
+**Ajustes → Base oficial → Sincronizar base oficial**
+
+A sincronização atualiza a base oficial de roteiro, hospedagens, transportes e despesas. O **nome personalizado da viagem** é preservado.
+
+## 6. Criar acesso para Fernanda, Róberson e Luciana
+
+Entre com a conta administradora e abra **Pessoas**.
+
+Para cada participante:
+
+1. Toque em **Convidar** ou **Gerenciar**.
+2. O nome/e-mail oficial já aparece preenchido quando disponível.
+3. Informe uma senha temporária ou toque em **Gerar**.
+4. Toque em **Criar + gerar link**.
+5. Copie o link exibido e envie somente àquela pessoa.
+6. Ao abrir o link, o participante entra no fluxo de recuperação e define sua própria senha.
+
+Se a conta já existir, **Gerenciar → Gerar só link** cria um novo link de troca de senha sem precisar recriar o usuário.
+
+A senha temporária **não é armazenada** no aplicativo, no JSON ou no `localStorage`.
+
+## 7. Lembrar senha
+
+Na tela de login existe **Lembrar senha**. O usuário informa o e-mail e o Supabase envia o link de recuperação. Quando o link retorna ao Schultz Trip, o app abre automaticamente a tela **Crie uma nova senha**.
+
+## 8. Hospedagens, transportes e relações do roteiro
+
+Na aba **Agenda**, cada dia possui três atalhos:
+
+- Hospedagem
+- Transportes
+- Gastos
+
+Ao tocar, o app abre a aba correspondente já filtrada pelo contexto daquele dia/cidade. Exemplo: um dia em Tokyo aponta para a hospedagem vigente, os trechos de transporte daquele dia e as despesas relacionadas à estadia/período.
+
+As abas **Hospedagens** e **Transportes** também possuem CRUD: é possível criar, editar e excluir registros. Links de hotéis, mapas, operadoras e sites oficiais continuam clicáveis.
+
+## 9. Reutilizar para outra viagem
+
+Para uma viagem futura:
+
+1. Altere o **Nome da viagem** e as datas em Ajustes.
+2. Atualize/remova roteiro, hospedagens, transportes e custos conforme necessário.
+3. Mantenha `Schultz Trip` como identidade do aplicativo.
+
+A v6 ainda trabalha com **uma viagem ativa por projeto Supabase**. Para manter várias viagens históricas simultâneas no mesmo projeto, seria necessária uma evolução futura para `trips` + `trip_id` em todas as tabelas.
+
+## 10. GitHub Pages
+
+Publique o conteúdo desta pasta na raiz do repositório ou na branch/pasta configurada no GitHub Pages. Não publique a planilha Excel original se ela contiver informações que você não quer tornar públicas.
+
+### Arquivos principais
+
+- `index.html` — shell PWA/iOS
+- `styles.css` — interface premium
+- `app.js` — regras de negócio
+- `data/cronograma.json` — base oficial tratada
+- `supabase/schema.sql` — banco/RLS/Realtime
+- `supabase/functions/manage-travel-user/index.ts` — administração segura de contas
+- `config.js` — URL + chave pública do Supabase
+- `manifest.json` / `sw.js` — PWA
+
+## Testes
+
+Execute:
+
+```bash
+python tests/verify.py
+```
+
+O relatório da v6 fica em `tests/TEST_REPORT_V6.md`.

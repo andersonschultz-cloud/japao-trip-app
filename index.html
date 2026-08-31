@@ -6,13 +6,13 @@
   <meta name="theme-color" content="#07111f" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Japan 2026" />
+  <meta name="apple-mobile-web-app-title" content="Schultz Trip" />
   <meta name="format-detection" content="telephone=no" />
   <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png" />
   <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="stylesheet" href="./styles.css" />
-  <title>Japan 2026 • Schultz Trip</title>
+  <title>Schultz Trip</title>
 </head>
 <body>
   <div class="ambient ambient-one"></div>
@@ -21,12 +21,17 @@
     <header class="topbar">
       <div class="brand-block">
         <span class="brand-kicker">SCHULTZ TRIP</span>
-        <strong id="tripTitle">Japan 2026</strong>
+        <strong id="tripTitle">Japão 2026</strong>
         <span id="tripSubtitle">Cronograma colaborativo</span>
       </div>
-      <button id="profileBtn" class="avatar-button" aria-label="Abrir perfil">
-        <span id="profileInitial">S</span>
-      </button>
+      <div class="top-actions">
+        <button id="connectionBtn" class="connection-pill" type="button" aria-label="Status do Supabase">
+          <span id="connectionDot" class="connection-dot connecting"></span><span class="connection-label">Supabase</span>
+        </button>
+        <button id="profileBtn" class="avatar-button" aria-label="Abrir perfil">
+          <span id="profileInitial">S</span>
+        </button>
+      </div>
     </header>
 
     <main id="mainContent" class="content" aria-live="polite"></main>
@@ -34,6 +39,12 @@
     <nav class="bottom-nav" aria-label="Navegação principal">
       <button data-route="agenda" class="nav-btn active" aria-label="Agenda">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v3M17 3v3M4 9h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z"/></svg><small>Agenda</small>
+      </button>
+      <button data-route="hospedagens" class="nav-btn" aria-label="Hospedagens">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20V8l9-5 9 5v12M7 20v-7h10v7M8 10h.01M16 10h.01"/></svg><small>Hosped.</small>
+      </button>
+      <button data-route="transportes" class="nav-btn" aria-label="Transportes">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16M6 17l-2-5 2-5h12l2 5-2 5M8 20v-3M16 20v-3M7 11h2M15 11h2"/></svg><small>Transp.</small>
       </button>
       <button data-route="custos" class="nav-btn" aria-label="Custos">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V9M10 19V5M16 19v-7M22 19V3"/></svg><small>Custos</small>

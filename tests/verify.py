@@ -1,75 +1,93 @@
 from pathlib import Path
-import json, subprocess, re, sys
+import json, subprocess, sys, re
+
 ROOT=Path(__file__).resolve().parents[1]
+app=(ROOT/'app.js').read_text()
+css=(ROOT/'styles.css').read_text()
+html=(ROOT/'index.html').read_text()
+schema=(ROOT/'supabase/schema.sql').read_text()
+config=(ROOT/'config.js').read_text()
+manifest=json.loads((ROOT/'manifest.json').read_text())
+sw=(ROOT/'sw.js').read_text()
+edge=(ROOT/'supabase/functions/manage-travel-user/index.ts').read_text()
+edgecfg=(ROOT/'supabase/config.toml').read_text()
+data=json.loads((ROOT/'data/cronograma.json').read_text())
+
 checks=[]
-def ok(name, cond, detail=''):
-    checks.append((name,bool(cond),detail))
+def ok(name, cond):
+    checks.append((name,bool(cond)))
+    print(('OK  ' if cond else 'FAIL')+name)
 
-data=json.loads((ROOT/'data/cronograma.json').read_text(encoding='utf-8'))
-items=data['items']
-ok('191 atividades importadas', len(items)==191, str(len(items)))
-ok('Período inicial correto', items[0]['date']=='2026-09-25', items[0]['date'])
-ok('Período final correto', items[-1]['date']=='2026-10-14', items[-1]['date'])
-total=round(sum(float(x.get('cost_brl_total') or 0) for x in items),2)
-ok('Total planejado da planilha', total==9193.00, str(total))
-ok('Sequência sem duplicações', len({x['seq'] for x in items})==191)
-ok('Todas as datas em ISO', all(re.fullmatch(r'\d{4}-\d{2}-\d{2}', str(x.get('date') or '')) for x in items))
-city={}
-for x in items:
-    v=float(x.get('cost_brl_total') or 0)
-    if v>0: city[x.get('city') or 'Outros']=city.get(x.get('city') or 'Outros',0)+v
-expected={'Osaka':2674.0,'Tokyo':2617.0,'Hiroshima':1384.0,'Universal City':1339.0,'Kyoto':685.0,'Kanazawa':494.0}
-ok('Custos por cidade preservados', all(round(city.get(k,0),2)==v for k,v in expected.items()), str(city))
+ok('Base oficial: 186 atividades', len(data.get('items',[]))==186)
+ok('Base oficial: 11 despesas', len(data.get('expenses',[]))==11)
+ok('Base oficial: 7 hospedagens', len(data.get('lodgings',[]))==7)
+ok('Base oficial: 58 transportes', len(data.get('transports',[]))==58)
+ok('Marca Schultz Trip na meta', data.get('meta',{}).get('brand_name')=='Schultz Trip')
+ok('Nome padrão Japão 2026 separado da marca', data.get('meta',{}).get('default_trip_name')=='Japão 2026')
+trav={x.get('name'):x.get('email') for x in data.get('meta',{}).get('travelers_list',[])}
+ok('E-mail Fernanda na base tratada', trav.get('Fernanda Schultz Ribeiro')=='fernanda.schultzribeiro@gmail.com')
+ok('E-mail Róberson na base tratada', trav.get('Róberson José Machado Belmiro')=='robersonbelmiro@hotmail.com')
+ok('E-mail Luciana na base tratada', trav.get('Luciana Oliveira de Souza')=='luciana_oliveira_desouza@hotmail.com')
 
-required=['index.html','styles.css','app.js','config.js','manifest.json','sw.js','supabase/schema.sql','assets/icon-192.png','assets/icon-512.png']
-for f in required: ok(f'Arquivo {f}', (ROOT/f).exists())
-html=(ROOT/'index.html').read_text(encoding='utf-8')
-ok('Viewport com safe-area', 'viewport-fit=cover' in html)
-ok('PWA manifest', 'manifest.json' in html)
-ok('Navegação com SVG iOS-like', '<svg viewBox="0 0 24 24"' in html and html.count('class="nav-btn')==4)
-css=(ROOT/'styles.css').read_text(encoding='utf-8')
-ok('Safe area iPhone', 'env(safe-area-inset-bottom)' in css and '100dvh' in css)
-ok('Tab bar premium com blur', 'backdrop-filter:blur(28px)' in css and '.bottom-nav' in css)
-ok('Tipografia SF/system', 'SF Pro Display' in css and '-apple-system' in css)
-ok('Avatar circular premium', '.avatar-button' in css and '.profile-photo' in css)
-ok('Gráfico circular de orçamento', '.ring{' in css and 'conic-gradient' in css)
-app=(ROOT/'app.js').read_text(encoding='utf-8')
-for token in ['postgres_changes','itinerary_items','expenses','trip_settings','profiles','avatars','bootstrap_first_member','claim_trip_invite']:
-    ok(f'Integração {token}', token in app)
-ok('Gráfico usa custos da planilha', 'plannedByCity' in app and 'Planejado por cidade' in app and 'dados da planilha' in app)
-ok('Total planejado calculado dinamicamente', "state.items.reduce((a,x) => a + Number(x.cost_brl_total || 0),0)" in app)
-ok('Avatar tem prévia antes de salvar', 'previewProfileImage' in app and 'URL.createObjectURL' in app)
-ok('Avatar usa arquivo versionado', 'avatar-${Date.now()}' in app and 'upsert:false' in app)
-ok('Avatar atualiza estado imediatamente', 'updateProfileInState' in app and 'renderProfileButton();' in app)
-ok('Avatar remove anterior', "remove([oldPath])" in app)
-ok('Hash routing para teste/navegação', "['agenda','custos','pessoas','ajustes']" in app and 'location.hash' in app)
+lod25=[x for x in data['lodgings'] if x.get('check_in','') <= '2026-09-25' <= x.get('check_out','')]
+tr25=[x for x in data['transports'] if x.get('date')=='2026-09-25']
+ok('25/09 possui hospedagem Tokyo relacionada', any(x.get('city')=='Tokyo' and 'SkyHotel' in x.get('name','') for x in lod25))
+ok('25/09 possui transporte oficial', len(tr25)>=1 and any('Narita' in x.get('origin','') for x in tr25))
+ok('Hospedagens preservam hyperlinks', sum(bool(x.get('url')) for x in data['lodgings'])>=5)
+ok('Transportes preservam hyperlinks oficiais', sum(bool(x.get('official_url')) for x in data['transports'])>=40)
+ok('Despesas de hospedagem têm relação cidade/período', all(x.get('related_city') and x.get('related_date_start') and x.get('related_date_end') for x in data['expenses'] if x.get('related_type')=='lodging'))
 
-ok('Filtro por data em seletor visual', 'openDateFilter' in app and 'date-picker-grid' in css and 'data-pick-date' in app)
-ok('Filtro por cidade em lista nativa', 'openCityFilter' in app and 'data-pick-city' in app)
-ok('Filtro por status solicitado', 'filterStatus' in app and 'PENDENTE DE AGENDAMENTO' in app and 'PENDENTE DE COMPRA' in app and "['N/A'" in app)
-ok('Dashboard clicável', 'data-dashboard' in app and 'openDashboardDetail' in app and 'dashboard-list' in css)
-ok('Dashboard viajantes detalhado', "type==='travelers'" in app and 'state.profiles' in app)
-ok('Dashboard pendências detalhado', "type==='pending'" in app and 'data-pending-filter' in app)
-ok('Criação de atividade', 'Nova atividade' in app and "sb.from('itinerary_items').insert(patch)" in app)
-ok('Exclusão de atividade', 'deleteItem' in app and "sb.from('itinerary_items').delete().eq('id',x.id)" in app)
-ok('Edição de atividade preservada', "sb.from('itinerary_items').update(patch).eq('id',x.id)" in app)
-config=(ROOT/'config.js').read_text(encoding='utf-8')
-ok('Sem service_role no config', 'service_role' not in config.lower())
-schema=(ROOT/'supabase/schema.sql').read_text(encoding='utf-8')
-for token in ['enable row level security','bootstrap_first_member','claim_trip_invite','storage.buckets','supabase_realtime','is_trip_member_id']:
-    ok(f'Schema {token}', token in schema)
-ok('Schema suporta avatar_path em upgrade', 'add column if not exists avatar_path' in schema)
-ok('Storage restringe pasta por usuário', "(storage.foldername(name))[1]=auth.uid()::text" in schema)
-sw=(ROOT/'sw.js').read_text(encoding='utf-8')
-ok('Cache PWA atualizado para v3', "japan2026-v3-premium-crud" in sw)
-for js in ['app.js','sw.js','config.js']:
-    r=subprocess.run(['node','--check',str(ROOT/js)],capture_output=True,text=True)
-    ok(f'Sintaxe JS {js}', r.returncode==0, r.stderr.strip())
-manifest=json.loads((ROOT/'manifest.json').read_text(encoding='utf-8'))
-ok('Ícone 192 no manifest', any(i.get('sizes')=='192x192' for i in manifest['icons']))
-ok('Ícone 512 no manifest', any(i.get('sizes')=='512x512' for i in manifest['icons']))
-failed=[x for x in checks if not x[1]]
-for name,passed,detail in checks:
-    print(('PASS' if passed else 'FAIL'), '-', name, ('('+detail+')' if detail else ''))
-print(f'\n{len(checks)-len(failed)}/{len(checks)} verificações aprovadas')
-sys.exit(1 if failed else 0)
+ok('Rotas incluem hospedagens e transportes', "'hospedagens','transportes'" in app)
+ok('Bottom nav tem 6 rotas', html.count('data-route=')==6 and 'grid-template-columns:repeat(6' in css)
+ok('Nome da viagem editável', 'id="sName"' in app and 'trip_name:$(\'#sName\')' in app)
+ok('Sincronização preserva nome customizado', 'trip_name:state.settings?.trip_name||data.meta.trip_name' in app and 'sem alterar o nome da viagem' in app)
+ok('Indicador Supabase no topo', 'connectionBtn' in html and 'connection-dot' in css and "setConnection('online'" in app)
+ok('Realtime inclui novas tabelas no app', "table:'lodgings'" in app and "table:'transports'" in app)
+ok('Agenda cria atalhos contextuais', 'dayContextBar' in app and 'data-context-route="hospedagens"' in app and 'data-context-route="transportes"' in app and 'data-context-route="custos"' in app)
+ok('Hospedagem linka roteiro, transporte e gastos', 'data-lodging-agenda' in app and 'data-lodging-transport' in app and 'data-lodging-cost' in app)
+ok('Transporte linka roteiro, hospedagem e gastos', 'data-transport-agenda' in app and 'data-transport-lodging' in app and 'data-transport-cost' in app)
+ok('CRUD de hospedagens', "from('lodgings').insert" in app and "from('lodgings').update" in app and "from('lodgings').delete" in app)
+ok('CRUD de transportes', "from('transports').insert" in app and "from('transports').update" in app and "from('transports').delete" in app)
+
+ok('Schema cria lodgings', 'create table if not exists public.lodgings' in schema)
+ok('Schema cria transports', 'create table if not exists public.transports' in schema)
+ok('Schema adiciona relações de despesas', 'related_type text' in schema and 'related_date_start date' in schema and 'related_date_end date' in schema)
+ok('RLS de hospedagens', 'lodgings_members_all' in schema)
+ok('RLS de transportes', 'transports_members_all' in schema)
+ok('Realtime de hospedagens', 'add table public.lodgings' in schema)
+ok('Realtime de transportes', 'add table public.transports' in schema)
+
+ok('Pessoas usa os participantes oficiais', 'officialTravelers' in app and 'findProfileForTraveler' in app)
+ok('Admin pode informar senha temporária', 'admPassword' in app and "action==='provision'" in app)
+ok('Admin gera link pela Edge Function', 'sb.functions.invoke' in app and "userAdminFunction || 'manage-travel-user'" in app)
+ok('Edge Function valida caller autenticado', 'admin.auth.getUser(token)' in edge)
+ok('Edge Function exige role admin', "membership?.role !== 'admin'" in edge)
+ok('Edge Function cria usuário', 'admin.auth.admin.createUser' in edge)
+ok('Edge Function atualiza senha do usuário existente', 'admin.auth.admin.updateUserById' in edge)
+ok('Edge Function gera recovery link', "type: 'recovery'" in edge and 'admin.auth.admin.generateLink' in edge)
+ok('Edge Function não retorna senha', 'password,' not in re.search(r"return json\(\{\s*ok: true,[\s\S]*?\}\)",edge).group(0) if re.search(r"return json\(\{\s*ok: true,[\s\S]*?\}\)",edge) else False)
+ok('Function config desabilita JWT de gateway para validação manual', 'verify_jwt = false' in edgecfg)
+ok('Nenhuma Secret key real aparece no frontend config', not re.search(r'sb_secret_[A-Za-z0-9_-]{12,}',config) and 'SUPABASE_SERVICE_ROLE_KEY=' not in config)
+ok('Frontend não usa auth.admin', 'auth.admin' not in app)
+
+ok('Botão Lembrar senha', '>Lembrar senha</button>' in app)
+ok('Reset por e-mail usa redirect', 'resetPasswordForEmail(email,{redirectTo})' in app)
+ok('PASSWORD_RECOVERY tratado', "event==='PASSWORD_RECOVERY'" in app)
+ok('Nova senha via updateUser', 'sb.auth.updateUser({password:a})' in app)
+ok('Manifest é reutilizável Schultz Trip', manifest.get('name')=='Schultz Trip' and manifest.get('short_name')=='Schultz Trip')
+ok('Cache PWA v6', "schultz-trip-v6-hub" in sw)
+ok('Cache de câmbio genérico', 'schultz-trip-rates-v1' in app)
+
+node=subprocess.run(['node','--check',str(ROOT/'app.js')],capture_output=True,text=True)
+ok('JavaScript passa node --check', node.returncode==0)
+
+# Check for accidental secrets/personal identity document fields in public JSON.
+serialized=json.dumps(data,ensure_ascii=False).lower()
+ok('JSON público não contém campos de documento pessoal', all(k not in serialized for k in ['cpf_number','passport_number','numero_passaporte','número_passaporte']))
+
+failed=[n for n,c in checks if not c]
+print(f"\n{len(checks)-len(failed)}/{len(checks)} verificações aprovadas")
+if failed:
+    print('Falhas:')
+    for n in failed: print('-',n)
+    sys.exit(1)

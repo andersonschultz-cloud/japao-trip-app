@@ -19,6 +19,7 @@
     return new Date(y,m-1,d).toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'2-digit'}).replace('.','');
   };
 
+  const ROUTES=['agenda','hospedagens','transportes','custos','pessoas','ajustes'];
   const defaults = {
     trip_name:'Japão 2026', travelers:4, exchange_rate_brl_per_jpy:.034, exchange_rate_brl_per_usd:5.4,
     budget_brl:50000, period_start:'2026-09-23', period_end:'2026-10-14'
@@ -26,8 +27,9 @@
 
   const state = {
     route:'agenda', session:null, member:null, profile:null, settings:null,
-    items:[], expenses:[], profiles:[], invites:[], filterDate:'all', filterCity:'all', filterStatus:'all',
-    channel:null, demo:!configured, packageData:null, officialTravelers:[],
+    items:[], expenses:[], lodgings:[], transports:[], profiles:[], invites:[], filterDate:'all', filterCity:'all', filterStatus:'all',
+    contextDate:null, contextCity:null, channel:null, demo:!configured, packageData:null, officialTravelers:[],
+    connection: configured ? 'connecting' : 'offline', connectionDetail: configured ? 'Conectando ao Supabase' : 'Supabase não configurado', recoveryMode:false,
     rates:{brlPerUnit:{BRL:1,USD:null,JPY:null},updatedAt:null,status:'idle'}
   };
 
@@ -72,11 +74,11 @@
         brlPerUnit:{BRL:1,USD:1/Number(usd.rate),JPY:1/Number(jpy.rate)},
         updatedAt:new Date().toISOString(),status:'ok'
       };
-      localStorage.setItem('japan2026-rates-v1',JSON.stringify(state.rates));
+      localStorage.setItem('schultz-trip-rates-v1',JSON.stringify(state.rates));
       if(state.route==='custos') renderCosts();
       if(!silent) toast('Cotações atualizadas');
     }catch(err){
-      const cached=localStorage.getItem('japan2026-rates-v1');
+      const cached=localStorage.getItem('schultz-trip-rates-v1') || localStorage.getItem('japan2026-rates-v1');
       if(cached){
         try{ state.rates={...JSON.parse(cached),status:'cached'}; }catch{}
       }else state.rates.status='fallback';
@@ -112,6 +114,31 @@
       : `<span>${esc(profileInitial())}</span>`;
   }
 
+  function setConnection(status,detail=''){
+    state.connection=status;
+    state.connectionDetail=detail || ({online:'Conectado ao Supabase',connecting:'Conectando ao Supabase',offline:'Sem conexão com o Supabase'}[status] || status);
+    const dot=$('#connectionDot'),btn=$('#connectionBtn');
+    if(dot){ dot.className=`connection-dot ${status}`; }
+    if(btn){ btn.setAttribute('aria-label',`Supabase: ${state.connectionDetail}`); btn.title=state.connectionDetail; }
+  }
+
+  async function checkConnection(silent=true){
+    if(!configured || !sb){ setConnection('offline','Supabase não configurado'); return false; }
+    if(!navigator.onLine){ setConnection('offline','Sem internet'); return false; }
+    setConnection('connecting','Verificando Supabase…');
+    try{
+      const {error}=await sb.from('trip_settings').select('id').limit(1);
+      if(error && !['PGRST116','42501'].includes(String(error.code||''))) throw error;
+      setConnection('online','Conectado ao Supabase');
+      if(!silent) toast('Supabase conectado');
+      return true;
+    }catch(err){
+      setConnection('offline','Supabase indisponível');
+      if(!silent) toast('Não foi possível conectar ao Supabase');
+      return false;
+    }
+  }
+
   function nav(route){
     state.route = route;
     if(location.hash !== '#'+route) history.replaceState(null,'','#'+route);
@@ -121,7 +148,7 @@
   }
 
   async function demoInit(){
-    const raw = localStorage.getItem('japan2026-demo-v5');
+    const raw = localStorage.getItem('schultz-trip-demo-v6') || localStorage.getItem('japan2026-demo-v5');
     if(raw){
       Object.assign(state, JSON.parse(raw));
       state.demo = true;
@@ -131,7 +158,7 @@
     }
     const data = await loadPackageData();
     const demoProfiles = (data.meta?.travelers_list || []).map((t,i)=>({
-      id:`demo-traveler-${i+1}`,display_name:t.name,email:'',avatar_url:'',avatar_path:null
+      id:`demo-traveler-${i+1}`,display_name:t.name,email:t.email||'',avatar_url:'',avatar_path:null
     }));
     state.session = {user:{id:'demo-traveler-1',email:'demo@local'}};
     state.member = {role:'admin'};
@@ -139,6 +166,8 @@
     state.settings = {...defaults,...data.meta,budget_brl:Math.max(defaults.budget_brl,Number(data.meta?.planned_total_brl||0))};
     state.items = data.items.map(x => ({...x,id:uid(),sort_order:x.seq,updated_at:new Date().toISOString()}));
     state.expenses = (data.expenses || []).map(x=>({...x,id:uid(),split_member_ids:[],updated_at:new Date().toISOString()}));
+    state.lodgings = (data.lodgings || []).map(x=>({...x,id:uid(),updated_at:new Date().toISOString()}));
+    state.transports = (data.transports || []).map(x=>({...x,id:uid(),updated_at:new Date().toISOString()}));
     state.profiles = demoProfiles;
     state.invites = [];
     saveDemo();
@@ -146,36 +175,46 @@
 
   function saveDemo(){
     if(!state.demo) return;
-    localStorage.setItem('japan2026-demo-v5', JSON.stringify({
+    localStorage.setItem('schultz-trip-demo-v6', JSON.stringify({
       session:state.session, member:state.member, profile:state.profile, settings:state.settings,
-      items:state.items, expenses:state.expenses, profiles:state.profiles, invites:state.invites
+      items:state.items, expenses:state.expenses, lodgings:state.lodgings, transports:state.transports, profiles:state.profiles, invites:state.invites
     }));
   }
 
   async function init(){
     await loadPackageData();
-    const cachedRates=localStorage.getItem('japan2026-rates-v1');
+    const cachedRates=localStorage.getItem('schultz-trip-rates-v1') || localStorage.getItem('japan2026-rates-v1');
     if(cachedRates){ try{ state.rates={...JSON.parse(cachedRates),status:'cached'}; }catch{} }
     const requestedRoute = location.hash.replace('#','');
-    if(['agenda','custos','pessoas','ajustes'].includes(requestedRoute)) state.route = requestedRoute;
+    if(ROUTES.includes(requestedRoute)) state.route = requestedRoute;
     $$('.nav-btn').forEach(b => b.addEventListener('click', () => nav(b.dataset.route)));
     $('#profileBtn').addEventListener('click', openProfile);
+    $('#connectionBtn')?.addEventListener('click',()=>{ toast(state.connectionDetail); if(!state.demo) checkConnection(true); });
+    window.addEventListener('online',()=>checkConnection(true));
+    window.addEventListener('offline',()=>setConnection('offline','Sem internet'));
     if('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
 
     if(state.demo){
       await demoInit();
-      if(['agenda','custos','pessoas','ajustes'].includes(requestedRoute)) state.route = requestedRoute;
+      if(ROUTES.includes(requestedRoute)) state.route = requestedRoute;
       renderProfileButton();
       $$('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.route === state.route));
       render();
+      setConnection('offline','Modo demonstração — Supabase não conectado');
       refreshRates(true);
       return;
     }
 
+    await checkConnection(true);
     const {data:{session}} = await sb.auth.getSession();
     state.session = session;
-    sb.auth.onAuthStateChange((_e,s) => {
+    sb.auth.onAuthStateChange((event,s) => {
       state.session = s;
+      if(event==='PASSWORD_RECOVERY'){
+        state.recoveryMode=true;
+        setTimeout(openPasswordRecovery,80);
+        return;
+      }
       if(!s) renderAuth();
       else loadAll();
     });
@@ -185,17 +224,22 @@
   }
 
   function renderAuth(){
+    const tripName=localStorage.getItem('schultz-trip-name') || state.packageData?.meta?.default_trip_name || state.packageData?.meta?.trip_name || 'Japão 2026';
+    $('#tripTitle').textContent=tripName;
+    $('#tripSubtitle').textContent=state.connection==='online'?'Supabase conectado':'Acesso colaborativo';
     $('#mainContent').innerHTML = `
       <section class="auth"><div class="auth-card">
         <img class="auth-logo" src="./assets/logo.jpg" alt="Schultz Trip">
-        <h1>Japan 2026</h1>
-        <p class="muted small">Entre com o e-mail autorizado para acessar o cronograma compartilhado.</p>
+        <span class="brand-kicker">SCHULTZ TRIP</span>
+        <h1>${esc(tripName)}</h1>
+        <p class="muted small">Entre com seu e-mail e senha para acessar os dados compartilhados da viagem.</p>
         <form id="authForm">
           <div class="field"><label>E-mail</label><input name="email" type="email" autocomplete="email" required></div>
           <div class="field"><label>Senha</label><input name="password" type="password" minlength="6" autocomplete="current-password" required></div>
+          <button type="button" id="forgotBtn" class="forgot-link">Lembrar senha</button>
           <div class="actions"><button type="button" id="signupBtn" class="secondary">Criar conta</button><button class="primary">Entrar</button></div>
         </form>
-        <p class="small muted">O primeiro usuário vira administrador. Depois, convide os demais participantes em Pessoas.</p>
+        <p class="small muted">Contas podem ser liberadas por um administrador em Pessoas. O primeiro usuário do projeto continua sendo o administrador inicial.</p>
       </div></section>`;
 
     $('#authForm').addEventListener('submit', async e => {
@@ -206,8 +250,47 @@
     });
     $('#signupBtn').onclick = async () => {
       const f = new FormData($('#authForm'));
-      const {error} = await sb.auth.signUp({email:f.get('email'),password:f.get('password')});
-      toast(error ? error.message : 'Conta criada. Confira seu e-mail se a confirmação estiver ativa.');
+      const email=String(f.get('email')||'').trim().toLowerCase(),password=String(f.get('password')||'');
+      if(!email || password.length<6) return toast('Informe e-mail e senha com pelo menos 6 caracteres');
+      const {error} = await sb.auth.signUp({email,password});
+      toast(error ? error.message : 'Conta criada. Se o e-mail foi convidado, o acesso será liberado ao entrar.');
+    };
+    $('#forgotBtn').onclick = openForgotPassword;
+  }
+
+  function openForgotPassword(prefill=''){
+    if(state.demo) return toast('Recuperação de senha exige Supabase configurado');
+    const current=prefill || document.querySelector('#authForm input[name="email"]')?.value || state.session?.user?.email || '';
+    modal(`<div class="sheet-head"><div><span class="eyebrow">CONTA</span><h2>Lembrar senha</h2></div><button type="button" id="cancel" class="sheet-close">×</button></div>
+      <p class="muted small">Enviaremos um link de redefinição para o e-mail cadastrado.</p>
+      <div class="field"><label>E-mail</label><input id="forgotEmail" type="email" value="${esc(current)}" autocomplete="email"></div>
+      <div class="actions"><button type="button" id="sendReset" class="primary">Enviar link</button></div>`);
+    $('#cancel').onclick=closeModal;
+    $('#sendReset').onclick=async()=>{
+      const email=$('#forgotEmail').value.trim().toLowerCase();
+      if(!email) return toast('Informe o e-mail');
+      const redirectTo=location.href.split('#')[0];
+      const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo});
+      if(error) toast(error.message); else{ closeModal(); toast('Link de redefinição enviado para o e-mail'); }
+    };
+  }
+
+  function openPasswordRecovery(){
+    if(!state.session || state.demo) return;
+    modal(`<div class="sheet-head"><div><span class="eyebrow">SEGURANÇA</span><h2>Crie uma nova senha</h2></div></div>
+      <p class="muted small">Você entrou pelo link de recuperação. Defina sua nova senha para continuar.</p>
+      <div class="field"><label>Nova senha</label><input id="newPassword" type="password" minlength="8" autocomplete="new-password" placeholder="Mínimo 8 caracteres"></div>
+      <div class="field"><label>Confirmar senha</label><input id="newPassword2" type="password" minlength="8" autocomplete="new-password"></div>
+      <div class="actions"><button type="button" id="saveNewPassword" class="primary">Atualizar senha</button></div>`);
+    $('#saveNewPassword').onclick=async()=>{
+      const a=$('#newPassword').value,b=$('#newPassword2').value;
+      if(a.length<8) return toast('Use pelo menos 8 caracteres');
+      if(a!==b) return toast('As senhas não coincidem');
+      const {error}=await sb.auth.updateUser({password:a});
+      if(error) return toast(error.message);
+      state.recoveryMode=false; closeModal(); toast('Senha atualizada com sucesso');
+      history.replaceState(null,'',location.pathname+location.search+'#agenda');
+      await loadAll();
     };
   }
 
@@ -229,25 +312,36 @@
     try{
       await ensureMembership();
       if(!state.member){ renderNoAccess(); return; }
-      const [ps,st,it,ex,pr,iv] = await Promise.all([
+      const [ps,st,it,ex,lo,tr,pr,iv] = await Promise.all([
         sb.from('profiles').select('*').eq('id',state.session.user.id).maybeSingle(),
         sb.from('trip_settings').select('*').eq('id',1).maybeSingle(),
         sb.from('itinerary_items').select('*').order('date').order('sort_order'),
         sb.from('expenses').select('*').order('spent_at',{ascending:false}),
+        sb.from('lodgings').select('*').order('check_in'),
+        sb.from('transports').select('*').order('date').order('sort_order'),
         sb.from('profiles').select('*'),
         state.member.role === 'admin' ? sb.from('trip_invites').select('*').order('created_at',{ascending:false}) : Promise.resolve({data:[]})
       ]);
+      const critical=[st,it,ex,lo,tr];
+      const criticalError=critical.find(r=>r?.error)?.error;
+      if(criticalError) throw criticalError;
       state.profile = ps.data || {id:state.session.user.id,email:state.session.user.email,display_name:state.session.user.email?.split('@')[0] || 'Viajante',avatar_url:'',avatar_path:null};
       state.settings = st.data || defaults;
+      if(state.settings?.trip_name) localStorage.setItem('schultz-trip-name',state.settings.trip_name);
       state.items = it.data || [];
       state.expenses = ex.data || [];
+      state.lodgings = lo.data || [];
+      state.transports = tr.data || [];
       state.profiles = pr.data || [];
       state.invites = iv.data || [];
+      setConnection('online','Conectado ao Supabase');
       renderProfileButton();
       subscribeRealtime();
       render();
+      if(state.recoveryMode) setTimeout(openPasswordRecovery,80);
     }catch(e){
       console.error(e);
+      setConnection('offline','Erro ao ler dados do Supabase');
       toast('Falha ao carregar dados');
     }
   }
@@ -259,34 +353,50 @@
 
   function subscribeRealtime(){
     if(state.channel) sb.removeChannel(state.channel);
-    state.channel = sb.channel('trip-live-v2')
+    state.channel = sb.channel('schultz-trip-live-v6')
       .on('postgres_changes',{event:'*',schema:'public',table:'itinerary_items'},() => loadQuiet('itinerary_items'))
       .on('postgres_changes',{event:'*',schema:'public',table:'expenses'},() => loadQuiet('expenses'))
+      .on('postgres_changes',{event:'*',schema:'public',table:'lodgings'},() => loadQuiet('lodgings'))
+      .on('postgres_changes',{event:'*',schema:'public',table:'transports'},() => loadQuiet('transports'))
       .on('postgres_changes',{event:'*',schema:'public',table:'trip_settings'},() => loadQuiet('trip_settings'))
       .on('postgres_changes',{event:'*',schema:'public',table:'profiles'},() => loadQuiet('profiles'))
-      .subscribe();
+      .subscribe(status=>{
+        if(status==='SUBSCRIBED') setConnection('online','Supabase + Realtime conectados');
+        if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(status) && navigator.onLine) setConnection('connecting','Realtime reconectando…');
+      });
   }
 
   async function loadQuiet(table){
-    if(table === 'itinerary_items'){
-      const {data} = await sb.from(table).select('*').order('date').order('sort_order');
-      state.items = data || [];
-    }
-    if(table === 'expenses'){
-      const {data} = await sb.from(table).select('*').order('spent_at',{ascending:false});
-      state.expenses = data || [];
-    }
-    if(table === 'trip_settings'){
-      const {data} = await sb.from(table).select('*').eq('id',1).maybeSingle();
-      state.settings = data || state.settings;
-    }
-    if(table === 'profiles'){
-      const {data} = await sb.from(table).select('*');
-      state.profiles = data || [];
-      state.profile = state.profiles.find(p => p.id === state.session.user.id) || state.profile;
-      renderProfileButton();
-    }
-    render();
+    try{
+      if(table === 'itinerary_items'){
+        const {data,error} = await sb.from(table).select('*').order('date').order('sort_order'); if(error) throw error;
+        state.items = data || [];
+      }
+      if(table === 'expenses'){
+        const {data,error} = await sb.from(table).select('*').order('spent_at',{ascending:false}); if(error) throw error;
+        state.expenses = data || [];
+      }
+      if(table === 'lodgings'){
+        const {data,error} = await sb.from(table).select('*').order('check_in'); if(error) throw error;
+        state.lodgings = data || [];
+      }
+      if(table === 'transports'){
+        const {data,error} = await sb.from(table).select('*').order('date').order('sort_order'); if(error) throw error;
+        state.transports = data || [];
+      }
+      if(table === 'trip_settings'){
+        const {data,error} = await sb.from(table).select('*').eq('id',1).maybeSingle(); if(error) throw error;
+        state.settings = data || state.settings;
+      }
+      if(table === 'profiles'){
+        const {data,error} = await sb.from(table).select('*'); if(error) throw error;
+        state.profiles = data || [];
+        state.profile = state.profiles.find(p => p.id === state.session.user.id) || state.profile;
+        renderProfileButton();
+      }
+      setConnection('online','Supabase + Realtime conectados');
+      render();
+    }catch(e){ console.error(e); setConnection('offline','Falha de sincronização com o Supabase'); }
   }
 
   function render(){
@@ -294,8 +404,8 @@
     $$('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.route === state.route));
     const title = state.settings?.trip_name || 'Japão 2026';
     $('#tripTitle').textContent = title;
-    $('#tripSubtitle').textContent = state.demo ? 'Modo demonstração local' : 'Sincronizado em tempo real';
-    ({agenda:renderAgenda,custos:renderCosts,pessoas:renderPeople,ajustes:renderSettings}[state.route] || renderAgenda)();
+    $('#tripSubtitle').textContent = state.demo ? 'Modo demonstração local' : (state.connection==='online' ? 'Sincronizado em tempo real' : 'Sincronização indisponível');
+    ({agenda:renderAgenda,hospedagens:renderLodgings,transportes:renderTransports,custos:renderCosts,pessoas:renderPeople,ajustes:renderSettings}[state.route] || renderAgenda)();
   }
 
   function countdown(){
@@ -327,6 +437,46 @@
       'CONFIRMADO':'Confirmado'
     };
     return labels[state.filterStatus] || state.filterStatus;
+  }
+
+  function normalizePlace(v){ return String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase(); }
+  function primaryCityForDate(date){
+    const cities=state.items.filter(x=>x.date===date && x.city).map(x=>x.city);
+    if(!cities.length) return '';
+    const counts=cities.reduce((a,c)=>(a[c]=(a[c]||0)+1,a),{});
+    return Object.entries(counts).sort((a,b)=>b[1]-a[1])[0]?.[0] || cities[0];
+  }
+  function dateWithin(date,start,end,inclusiveEnd=true){
+    if(!date || !start || !end) return false;
+    return date>=start && (inclusiveEnd ? date<=end : date<end);
+  }
+  function lodgingsFor(date,city=''){
+    const c=normalizePlace(city);
+    return state.lodgings.filter(l=>dateWithin(date,l.check_in,l.check_out,true) && (!c || normalizePlace(l.city).includes(c) || c.includes(normalizePlace(l.city))));
+  }
+  function transportsFor(date,city=''){
+    const c=normalizePlace(city);
+    return state.transports.filter(t=>t.date===date && (!c || [t.origin,t.destination,t.departure,t.arrival].some(v=>normalizePlace(v).includes(c)) || c==='tokyo'));
+  }
+  function expensesFor(date,city=''){
+    const c=normalizePlace(city);
+    return state.expenses.filter(e=>{
+      const dateMatch = e.spent_at===date || (e.related_date_start && e.related_date_end && dateWithin(date,e.related_date_start,e.related_date_end,true));
+      const cityMatch = !c || !e.related_city || normalizePlace(e.related_city).includes(c) || c.includes(normalizePlace(e.related_city));
+      return dateMatch && cityMatch;
+    });
+  }
+  function dayContextBar(date,cities){
+    const city=(cities||[])[0]||'';
+    const lodging=lodgingsFor(date,city).length || lodgingsFor(date).length;
+    const transport=transportsFor(date,city).length || transportsFor(date).length;
+    const costs=expensesFor(date,city).length || expensesFor(date).length;
+    return `<div class="day-links"><button data-context-route="hospedagens" data-context-date="${esc(date)}" data-context-city="${esc(city)}"><span>⌂</span><b>${lodging}</b><small>Hospedagem</small></button><button data-context-route="transportes" data-context-date="${esc(date)}" data-context-city="${esc(city)}"><span>⇄</span><b>${transport}</b><small>Transportes</small></button><button data-context-route="custos" data-context-date="${esc(date)}" data-context-city="${esc(city)}"><span>¥</span><b>${costs}</b><small>Gastos</small></button></div>`;
+  }
+  function goContext(route,date=null,city=null){
+    state.contextDate=date||null; state.contextCity=city||null;
+    if(route==='agenda' && date){ state.filterDate=date; state.filterCity='all'; state.filterStatus='all'; }
+    nav(route);
   }
 
   function renderAgenda(){
@@ -361,7 +511,8 @@
 
     const groups = Object.groupBy ? Object.groupBy(items,x => x.date || 'sem-data') : items.reduce((a,x) => ((a[x.date || 'sem-data'] ??= []).push(x),a),{});
     for(const [date,arr] of Object.entries(groups)){
-      html += `<section class="day-section"><div class="day-head"><h2>${fmtDate(date)}</h2><span>${esc([...new Set(arr.map(x=>x.city).filter(Boolean))].join(' • '))}</span></div><div class="timeline">${arr.map(itemCard).join('')}</div></section>`;
+      const dayCities=[...new Set(arr.map(x=>x.city).filter(Boolean))];
+      html += `<section class="day-section"><div class="day-head"><h2>${fmtDate(date)}</h2><span>${esc(dayCities.join(' • '))}</span></div>${dayContextBar(date,dayCities)}<div class="timeline">${arr.map(itemCard).join('')}</div></section>`;
     }
     if(!items.length) html += `<div class="empty">Nenhuma atividade com esses filtros.<br><button id="emptyClear" class="secondary compact">Limpar filtros</button></div>`;
 
@@ -374,6 +525,7 @@
     if($('#emptyClear')) $('#emptyClear').onclick = clearAgendaFilters;
     $$('[data-dashboard]').forEach(b => b.onclick = () => openDashboardDetail(b.dataset.dashboard));
     $$('[data-edit-item]').forEach(b => b.onclick = () => openItem(state.items.find(x => String(x.id) === b.dataset.editItem)));
+    $$('[data-context-route]').forEach(b=>b.onclick=()=>goContext(b.dataset.contextRoute,b.dataset.contextDate,b.dataset.contextCity));
   }
 
   function clearAgendaFilters(){
@@ -505,6 +657,151 @@
     };
   }
 
+  function contextHeader(label){
+    if(!state.contextDate && !state.contextCity) return '';
+    const parts=[];
+    if(state.contextDate) parts.push(fmtDate(state.contextDate));
+    if(state.contextCity) parts.push(state.contextCity);
+    return `<div class="context-banner"><div><span class="eyebrow">RELACIONADO AO ROTEIRO</span><b>${esc(parts.join(' • '))}</b><small>${esc(label)}</small></div><button id="clearContext" type="button">×</button></div>`;
+  }
+
+  function wireContextClear(renderFn){
+    if($('#clearContext')) $('#clearContext').onclick=()=>{state.contextDate=null;state.contextCity=null;renderFn();};
+  }
+
+  function renderLodgings(){
+    let list=state.lodgings.slice().sort((a,b)=>String(a.check_in||'').localeCompare(String(b.check_in||'')));
+    if(state.contextDate){
+      const byDate=list.filter(l=>dateWithin(state.contextDate,l.check_in,l.check_out,true));
+      if(byDate.length) list=byDate;
+    }
+    if(state.contextCity){
+      const c=normalizePlace(state.contextCity),byCity=list.filter(l=>normalizePlace(l.city).includes(c)||c.includes(normalizePlace(l.city)));
+      if(byCity.length) list=byCity;
+    }
+    $('#mainContent').innerHTML=`
+      <div class="title-row"><div><h1 class="page-title">Hospedagens</h1><p class="page-subtitle">Check-ins, endereços, regras e links da planilha oficial.</p></div><button id="newLodging" class="add-circle" aria-label="Nova hospedagem">+</button></div>
+      ${contextHeader(`${list.length} hospedagem${list.length===1?'':'ns'} relacionada${list.length===1?'':'s'}`)}
+      <div class="stay-list">${list.map(l=>lodgingCard(l)).join('') || '<div class="empty">Nenhuma hospedagem encontrada para este contexto.</div>'}</div>`;
+    $('#newLodging').onclick=()=>openLodging();
+    wireContextClear(renderLodgings);
+    $$('[data-edit-lodging]').forEach(b=>b.onclick=()=>openLodging(state.lodgings.find(x=>String(x.id)===b.dataset.editLodging)));
+    $$('[data-lodging-agenda]').forEach(b=>b.onclick=()=>goContext('agenda',b.dataset.lodgingAgenda,b.dataset.city));
+    $$('[data-lodging-cost]').forEach(b=>b.onclick=()=>goContext('custos',b.dataset.lodgingCost,b.dataset.city));
+    $$('[data-lodging-transport]').forEach(b=>b.onclick=()=>goContext('transportes',b.dataset.lodgingTransport,b.dataset.city));
+  }
+
+  function lodgingCard(l){
+    const expense=state.expenses.find(e=>e.related_type==='lodging' && Number(e.related_source_row||0)===Number(l.source_row||0));
+    const total=expense?money(expenseBRL(expense)):'';
+    return `<article class="stay-card">
+      <div class="stay-head"><div><span class="eyebrow">${esc(l.city||'Hospedagem')}</span><h3>${esc(l.name||l.period_label||'Hospedagem')}</h3></div><span class="status ${String(l.status||'').toUpperCase().includes('RESERV')?'reservado':''}">${esc(l.platform||l.status||'')}</span></div>
+      <div class="stay-dates"><b>${esc(fmtDate(l.check_in))}</b><span>→</span><b>${esc(fmtDate(l.check_out))}</b><small>${esc(l.period_label||'')}</small></div>
+      ${l.address?`<div class="detail-line"><span>⌖</span><p>${esc(l.address)}</p></div>`:''}
+      ${l.check_info?`<div class="detail-line"><span>◷</span><p>${esc(l.check_info)}</p></div>`:''}
+      ${l.phone?`<div class="detail-line"><span>☎</span><p>${esc(l.phone)}</p></div>`:''}
+      ${l.notes?`<div class="notes">${esc(l.notes)}</div>`:''}
+      ${total?`<div class="linked-cost"><span>Custo relacionado</span><b>${total}</b></div>`:''}
+      <div class="card-actions">
+        ${l.url?`<a class="secondary mini" href="${esc(l.url)}" target="_blank" rel="noopener">Abrir link ↗</a>`:''}
+        <button class="secondary mini" data-lodging-agenda="${esc(l.check_in||'')}" data-city="${esc(l.city||'')}">Roteiro</button>
+        <button class="secondary mini" data-lodging-transport="${esc(l.check_in||'')}" data-city="${esc(l.city||'')}">Transportes</button>
+        <button class="secondary mini" data-lodging-cost="${esc(l.check_in||'')}" data-city="${esc(l.city||'')}">Gastos</button>
+        <button class="linklike" data-edit-lodging="${esc(l.id)}">Editar</button>
+      </div>
+    </article>`;
+  }
+
+  function openLodging(l={}){
+    const editing=!!l.id;
+    modal(`<div class="sheet-head"><div><span class="eyebrow">HOSPEDAGEM</span><h2>${editing?'Editar hospedagem':'Nova hospedagem'}</h2></div><button type="button" id="cancel" class="sheet-close">×</button></div>
+      <div class="grid2"><div class="field"><label>Cidade</label><input id="lCity" value="${esc(l.city||'')}"></div><div class="field"><label>Plataforma</label><input id="lPlatform" value="${esc(l.platform||'')}"></div></div>
+      <div class="field"><label>Nome</label><input id="lName" value="${esc(l.name||'')}"></div>
+      <div class="grid2"><div class="field"><label>Check-in</label><input id="lIn" type="date" value="${esc(l.check_in||'')}"></div><div class="field"><label>Check-out</label><input id="lOut" type="date" value="${esc(l.check_out||'')}"></div></div>
+      <div class="field"><label>Endereço</label><textarea id="lAddress">${esc(l.address||'')}</textarea></div>
+      <div class="field"><label>Horários / check-in</label><textarea id="lCheck">${esc(l.check_info||'')}</textarea></div>
+      <div class="field"><label>Telefone</label><input id="lPhone" value="${esc(l.phone||'')}"></div>
+      <div class="field"><label>Link</label><input id="lUrl" inputmode="url" value="${esc(l.url||'')}"></div>
+      <div class="field"><label>Cancelamento</label><textarea id="lCancel">${esc(l.cancellation||'')}</textarea></div>
+      <div class="field"><label>Regras</label><textarea id="lRules">${esc(l.rules||'')}</textarea></div>
+      <div class="field"><label>Observações</label><textarea id="lNotes">${esc(l.notes||'')}</textarea></div>
+      <div class="field"><label>Status</label><input id="lStatus" value="${esc(l.status||'')}"></div>
+      <div class="actions">${editing?'<button type="button" id="deleteLodging" class="danger">Excluir</button>':''}<span class="actions-spacer"></span><button type="button" id="saveLodging" class="primary">Salvar</button></div>`);
+    $('#cancel').onclick=closeModal;
+    $('#saveLodging').onclick=async()=>{
+      const p={city:$('#lCity').value.trim(),name:$('#lName').value.trim(),check_in:$('#lIn').value||null,check_out:$('#lOut').value||null,address:$('#lAddress').value.trim(),check_info:$('#lCheck').value.trim(),phone:$('#lPhone').value.trim(),url:$('#lUrl').value.trim(),cancellation:$('#lCancel').value.trim(),rules:$('#lRules').value.trim(),notes:$('#lNotes').value.trim(),platform:$('#lPlatform').value.trim(),status:$('#lStatus').value.trim(),updated_by:state.session.user.id,updated_at:new Date().toISOString()};
+      if(!p.name || !p.check_in || !p.check_out) return toast('Informe nome, check-in e check-out');
+      if(p.check_out<p.check_in) return toast('Check-out deve ser após o check-in');
+      if(state.demo){ if(editing)Object.assign(l,p);else state.lodgings.push({...p,id:uid()}); saveDemo();closeModal();renderLodgings();toast('Hospedagem salva'); }
+      else{ const q=editing?sb.from('lodgings').update(p).eq('id',l.id):sb.from('lodgings').insert(p); const {error}=await q; if(error)toast(error.message);else{closeModal();toast('Hospedagem sincronizada');} }
+    };
+    if(editing) $('#deleteLodging').onclick=async()=>{
+      if(!confirm(`Excluir “${l.name}”?`)) return;
+      if(state.demo){state.lodgings=state.lodgings.filter(x=>x.id!==l.id);saveDemo();closeModal();renderLodgings();}
+      else{const {error}=await sb.from('lodgings').delete().eq('id',l.id);if(error)toast(error.message);else closeModal();}
+    };
+  }
+
+  function renderTransports(){
+    let list=state.transports.slice().sort((a,b)=>String(a.date||'').localeCompare(String(b.date||'')) || Number(a.sort_order||a.source_row||0)-Number(b.sort_order||b.source_row||0));
+    if(state.contextDate) list=list.filter(t=>t.date===state.contextDate);
+    if(state.contextCity){
+      const c=normalizePlace(state.contextCity),byCity=list.filter(t=>[t.origin,t.destination,t.departure,t.arrival].some(v=>normalizePlace(v).includes(c)));
+      if(byCity.length) list=byCity;
+    }
+    const groups=list.reduce((a,x)=>((a[x.date||'sem-data']??=[]).push(x),a),{});
+    $('#mainContent').innerHTML=`
+      <div class="title-row"><div><h1 class="page-title">Transportes</h1><p class="page-subtitle">Trechos oficiais, reservas, tarifas e links das operadoras.</p></div><button id="newTransport" class="add-circle" aria-label="Novo transporte">+</button></div>
+      ${contextHeader(`${list.length} trecho${list.length===1?'':'s'} relacionado${list.length===1?'':'s'}`)}
+      ${Object.entries(groups).map(([date,arr])=>`<section class="day-section transport-day"><div class="day-head"><h2>${fmtDate(date)}</h2><span>${arr.length} trecho${arr.length===1?'':'s'}</span></div><div class="transport-list">${arr.map(transportCard).join('')}</div></section>`).join('') || '<div class="empty">Nenhum transporte encontrado para este contexto.</div>'}`;
+    $('#newTransport').onclick=()=>openTransport();
+    wireContextClear(renderTransports);
+    $$('[data-edit-transport]').forEach(b=>b.onclick=()=>openTransport(state.transports.find(x=>String(x.id)===b.dataset.editTransport)));
+    $$('[data-transport-agenda]').forEach(b=>b.onclick=()=>goContext('agenda',b.dataset.transportAgenda,b.dataset.city));
+    $$('[data-transport-lodging]').forEach(b=>b.onclick=()=>goContext('hospedagens',b.dataset.transportLodging,b.dataset.city));
+    $$('[data-transport-cost]').forEach(b=>b.onclick=()=>goContext('custos',b.dataset.transportCost,b.dataset.city));
+  }
+
+  function transportCard(t){
+    const needs=String(t.reservation_required||'').toLowerCase().startsWith('sim') || String(t.advance_purchase||'').toLowerCase().startsWith('sim');
+    const contextCity=primaryCityForDate(t.date) || '';
+    return `<article class="transport-card">
+      <div class="transport-top"><span class="mode-icon">${t.mode==='Shinkansen'?'🚄':t.mode?.includes('Ônibus')?'🚌':t.mode?.includes('Ferry')?'⛴':'🚆'}</span><div class="grow"><small>${esc(t.time||'—')} • ${esc(t.mode||'Transporte')}</small><h3>${esc(t.origin||'Origem')} <i>→</i> ${esc(t.destination||'Destino')}</h3></div><span class="status ${needs?'pendente':''}">${needs?'RESERVAR':'LIVRE'}</span></div>
+      <div class="transport-service">${esc(t.service||'')} ${t.duration?`<span>• ${esc(t.duration)}</span>`:''}</div>
+      <div class="route-stations"><span>${esc(t.departure||'')}</span><i>→</i><span>${esc(t.arrival||'')}</span></div>
+      <div class="transport-meta"><span>Por pessoa <b>${esc(t.fare_jpy_per_person||'—')}</b></span><span>Grupo <b>${esc(t.fare_jpy_total||'—')}</b></span></div>
+      ${t.notes?`<div class="notes">${esc(t.notes)}</div>`:''}
+      <div class="card-actions">${t.official_url?`<a class="secondary mini" href="${esc(t.official_url)}" target="_blank" rel="noopener">Site oficial ↗</a>`:''}<button class="secondary mini" data-transport-agenda="${esc(t.date||'')}" data-city="${esc(contextCity)}">Roteiro</button><button class="secondary mini" data-transport-lodging="${esc(t.date||'')}" data-city="${esc(contextCity)}">Hospedagem</button><button class="secondary mini" data-transport-cost="${esc(t.date||'')}" data-city="${esc(contextCity)}">Gastos</button><button class="linklike" data-edit-transport="${esc(t.id)}">Editar</button></div>
+    </article>`;
+  }
+
+  function openTransport(t={}){
+    const editing=!!t.id;
+    modal(`<div class="sheet-head"><div><span class="eyebrow">TRANSPORTE</span><h2>${editing?'Editar trecho':'Novo trecho'}</h2></div><button type="button" id="cancel" class="sheet-close">×</button></div>
+      <div class="grid2"><div class="field"><label>Data</label><input id="tDate" type="date" value="${esc(t.date||state.contextDate||'')}"></div><div class="field"><label>Horário</label><input id="tTime" value="${esc(t.time||'')}"></div></div>
+      <div class="grid2"><div class="field"><label>Origem</label><input id="tOrigin" value="${esc(t.origin||'')}"></div><div class="field"><label>Destino</label><input id="tDestination" value="${esc(t.destination||'')}"></div></div>
+      <div class="grid2"><div class="field"><label>Terminal saída</label><input id="tDeparture" value="${esc(t.departure||'')}"></div><div class="field"><label>Terminal chegada</label><input id="tArrival" value="${esc(t.arrival||'')}"></div></div>
+      <div class="grid2"><div class="field"><label>Tipo</label><input id="tMode" value="${esc(t.mode||'')}"></div><div class="field"><label>Duração</label><input id="tDuration" value="${esc(t.duration||'')}"></div></div>
+      <div class="field"><label>Linha / serviço</label><input id="tService" value="${esc(t.service||'')}"></div>
+      <div class="grid2"><div class="field"><label>¥ por pessoa</label><input id="tFarePerson" value="${esc(t.fare_jpy_per_person||'')}"></div><div class="field"><label>¥ grupo</label><input id="tFareTotal" value="${esc(t.fare_jpy_total||'')}"></div></div>
+      <div class="grid2"><div class="field"><label>Reserva?</label><input id="tReserve" value="${esc(t.reservation_required||'')}"></div><div class="field"><label>Compra antecipada?</label><input id="tAdvance" value="${esc(t.advance_purchase||'')}"></div></div>
+      <div class="field"><label>Site oficial</label><input id="tUrl" inputmode="url" value="${esc(t.official_url||'')}"></div>
+      <div class="field"><label>Observações</label><textarea id="tNotes">${esc(t.notes||'')}</textarea></div>
+      <div class="actions">${editing?'<button type="button" id="deleteTransport" class="danger">Excluir</button>':''}<span class="actions-spacer"></span><button type="button" id="saveTransport" class="primary">Salvar</button></div>`);
+    $('#cancel').onclick=closeModal;
+    $('#saveTransport').onclick=async()=>{
+      const p={date:$('#tDate').value||null,time:$('#tTime').value.trim(),origin:$('#tOrigin').value.trim(),destination:$('#tDestination').value.trim(),departure:$('#tDeparture').value.trim(),arrival:$('#tArrival').value.trim(),mode:$('#tMode').value.trim(),duration:$('#tDuration').value.trim(),service:$('#tService').value.trim(),fare_jpy_per_person:$('#tFarePerson').value.trim(),fare_jpy_total:$('#tFareTotal').value.trim(),reservation_required:$('#tReserve').value.trim(),advance_purchase:$('#tAdvance').value.trim(),official_url:$('#tUrl').value.trim(),notes:$('#tNotes').value.trim(),sort_order:Number(t.sort_order||t.source_row||state.transports.length+1),updated_by:state.session.user.id,updated_at:new Date().toISOString()};
+      if(!p.date || !p.origin || !p.destination) return toast('Informe data, origem e destino');
+      if(state.demo){if(editing)Object.assign(t,p);else state.transports.push({...p,id:uid()});saveDemo();closeModal();renderTransports();toast('Transporte salvo');}
+      else{const q=editing?sb.from('transports').update(p).eq('id',t.id):sb.from('transports').insert(p);const {error}=await q;if(error)toast(error.message);else{closeModal();toast('Transporte sincronizado');}}
+    };
+    if(editing) $('#deleteTransport').onclick=async()=>{
+      if(!confirm(`Excluir trecho ${t.origin} → ${t.destination}?`)) return;
+      if(state.demo){state.transports=state.transports.filter(x=>x.id!==t.id);saveDemo();closeModal();renderTransports();}
+      else{const {error}=await sb.from('transports').delete().eq('id',t.id);if(error)toast(error.message);else closeModal();}
+    };
+  }
+
   function expenseBRL(e){
     const currency=(e.currency || 'BRL').toUpperCase();
     const rate = Number(e.rate_brl_per_unit || 0) || liveBrlPerUnit(currency);
@@ -546,8 +843,8 @@
     return ids.map(personName);
   }
 
-  function actualByCategory(type='all'){
-    return Object.entries(state.expenses.reduce((acc,e) => {
+  function actualByCategory(type='all',pool=state.expenses){
+    return Object.entries(pool.reduce((acc,e) => {
       if(type !== 'all' && expenseType(e) !== type) return acc;
       const key = e.category || 'Outros';
       acc[key] = (acc[key] || 0) + expenseBRL(e);
@@ -555,8 +852,8 @@
     },{})).sort((a,b) => b[1]-a[1]);
   }
 
-  function personalByPerson(){
-    return Object.entries(state.expenses.reduce((acc,e) => {
+  function personalByPerson(pool=state.expenses){
+    return Object.entries(pool.reduce((acc,e) => {
       if(expenseType(e) !== 'personal') return acc;
       const key = e.personal_for_name || personName(e.personal_for_id || e.payer_id);
       acc[key] = (acc[key] || 0) + expenseBRL(e);
@@ -564,9 +861,9 @@
     },{})).sort((a,b) => b[1]-a[1]);
   }
 
-  function sharedByTraveler(){
+  function sharedByTraveler(pool=state.expenses){
     const acc={};
-    state.expenses.forEach(e=>{
+    pool.forEach(e=>{
       if(expenseType(e)!=='shared') return;
       const names=splitNames(e), n=expenseSplitCount(e), total=expenseBRL(e);
       if(names.length){
@@ -598,28 +895,35 @@
   }
 
   function renderCosts(){
-    const allRegistered = state.expenses.reduce((a,e) => a + expenseBRL(e),0);
-    const sharedRegistered = state.expenses.filter(e => expenseType(e)==='shared').reduce((a,e) => a + expenseBRL(e),0);
-    const personalActual = state.expenses.filter(e => expenseType(e)==='personal').reduce((a,e) => a + expenseBRL(e),0);
+    const contextual=!!(state.contextDate||state.contextCity);
+    let pool=contextual?state.expenses.filter(e=>{
+      const dateOk=!state.contextDate || e.spent_at===state.contextDate || (e.related_date_start&&e.related_date_end&&dateWithin(state.contextDate,e.related_date_start,e.related_date_end,true));
+      const c=normalizePlace(state.contextCity),cityOk=!state.contextCity || !e.related_city || normalizePlace(e.related_city).includes(c) || c.includes(normalizePlace(e.related_city));
+      return dateOk&&cityOk;
+    }):state.expenses;
+    const allRegistered = pool.reduce((a,e) => a + expenseBRL(e),0);
+    const sharedRegistered = pool.filter(e => expenseType(e)==='shared').reduce((a,e) => a + expenseBRL(e),0);
+    const personalActual = pool.filter(e => expenseType(e)==='personal').reduce((a,e) => a + expenseBRL(e),0);
     const travelersCount=Math.max(1,Number(state.settings?.travelers||4));
     const sharedAverage=sharedRegistered/travelersCount;
-    const paidShared = state.expenses.filter(e=>expenseType(e)==='shared' && String(e.payment_status||'').toUpperCase()==='PAGO').reduce((a,e)=>a+expenseBRL(e),0);
-    const programmed = state.expenses.filter(e=>expenseType(e)==='shared' && String(e.payment_status||'').toUpperCase()==='PROGRAMADO').reduce((a,e)=>a+expenseBRL(e),0);
-    const estimate = Number(state.packageData?.meta?.planned_total_brl || sharedRegistered);
+    const paidShared = pool.filter(e=>expenseType(e)==='shared' && String(e.payment_status||'').toUpperCase()==='PAGO').reduce((a,e)=>a+expenseBRL(e),0);
+    const programmed = pool.filter(e=>expenseType(e)==='shared' && String(e.payment_status||'').toUpperCase()==='PROGRAMADO').reduce((a,e)=>a+expenseBRL(e),0);
+    const estimate = contextual ? sharedRegistered : Number(state.packageData?.meta?.planned_total_brl || sharedRegistered);
     const budget = Number(state.settings?.budget_brl || 0);
-    const sharedCats = actualByCategory('shared');
-    const personalCats = actualByCategory('personal');
-    const personalPeople = personalByPerson();
-    const sharedPeople = sharedByTraveler();
+    const sharedCats = actualByCategory('shared',pool);
+    const personalCats = actualByCategory('personal',pool);
+    const personalPeople = personalByPerson(pool);
+    const sharedPeople = sharedByTraveler(pool);
     const pct = budget > 0 ? Math.min(100,(sharedRegistered/budget)*100) : 0;
 
     $('#mainContent').innerHTML = `
       <h1 class="page-title">Custos</h1>
       <p class="page-subtitle">Planejamento oficial + despesas compartilhadas e pessoais, com conversão BRL / USD / JPY.</p>
+      ${contextHeader(`${pool.length} gasto${pool.length===1?'':'s'} relacionado${pool.length===1?'':'s'}`)}
       <section class="hero">
         <div class="eyebrow">Planejado na planilha oficial</div>
         <h1>${money(estimate)}</h1>
-        <div class="muted small">${state.expenses.filter(e=>expenseType(e)==='shared').length} despesas compartilhadas • divisão individual detalhada abaixo</div>
+        <div class="muted small">${pool.filter(e=>expenseType(e)==='shared').length} despesas compartilhadas • divisão individual detalhada abaixo</div>
         <div class="kpis">
           <div class="kpi"><b>${money(sharedAverage)}</b><span>média geral / viajante</span></div>
           <div class="kpi"><b>${money(paidShared)}</b><span>já pago</span></div>
@@ -669,17 +973,19 @@
       </div>
       ${personalPeople.length ? `<div class="chart-card"><div class="chart-card-head"><div><h3>Pessoal por viajante</h3><p>Total individual de cada participante.</p></div></div>${bars(personalPeople)}</div>` : ''}
 
-      <div class="section-title"><h2>Lançamentos</h2><span class="muted small">${state.expenses.length} registros</span></div>
-      <div class="expense-list">${state.expenses.map(e => {
+      <div class="section-title"><h2>Lançamentos</h2><span class="muted small">${pool.length} registros</span></div>
+      <div class="expense-list">${pool.map(e => {
         const personal = expenseType(e)==='personal';
         const names=splitNames(e);
         const who=names.length?names.map(n=>n.split(' ')[0]).join(', '):`${expenseSplitCount(e)} pessoa${expenseSplitCount(e)>1?'s':''}`;
         const detail = personal ? `Pessoal • ${e.personal_for_name || personName(e.personal_for_id || e.payer_id)}` : `Compartilhado • ${who} • ${money(expensePerPersonBRL(e))}/pessoa`;
         const status=e.payment_status?` • ${e.payment_status}`:'';
-        return `<button class="expense" data-exp="${e.id}"><span><b>${esc(e.description)}</b><small>${esc(e.category || 'Outros')}${esc(status)}</small><small class="expense-kind ${personal?'personal':'shared'}">${esc(detail)}</small></span><strong>${formatCurrency(e.amount,e.currency)}</strong></button>`;
+        const rel=e.related_type==='lodging' && e.related_source_row ? `<small class="relation-hint">↗ Vinculado à hospedagem</small>` : '';
+        return `<button class="expense" data-exp="${e.id}"><span><b>${esc(e.description)}</b><small>${esc(e.category || 'Outros')}${esc(status)}</small><small class="expense-kind ${personal?'personal':'shared'}">${esc(detail)}</small>${rel}</span><strong>${formatCurrency(e.amount,e.currency)}</strong></button>`;
       }).join('') || '<div class="empty">Nenhum gasto registrado ainda.</div>'}</div>`;
 
     $('#addExpense').onclick = () => openExpense();
+    wireContextClear(renderCosts);
     $$('[data-exp]').forEach(b => b.onclick = () => openExpense(state.expenses.find(e => String(e.id) === b.dataset.exp)));
     $('#refreshRates').onclick=()=>refreshRates(false);
     const updateFx=()=>{
@@ -786,67 +1092,129 @@
     };
   }
 
-  function renderPeople(){
-    const members = state.profiles;
-    $('#mainContent').innerHTML = `
-      <h1 class="page-title">Pessoas</h1><p class="page-subtitle">Participantes com acesso à viagem.</p>
-      <div class="section-title"><h2>Participantes</h2>${state.member?.role==='admin'?'<button id="invite" class="primary">+ Convidar</button>':''}</div>
-      <div class="person-grid">${members.map(p => `<div class="person">${p.avatar_url?`<img class="person-avatar" src="${esc(p.avatar_url)}" alt="${esc(p.display_name||'Participante')}">`:`<div class="person-avatar">${esc((p.display_name||p.email||'?')[0].toUpperCase())}</div>`}<div class="grow"><b>${esc(p.display_name||'Sem nome')}</b><div class="small muted">${esc(p.email||'')}</div></div>${p.id===state.session.user.id?'<span class="role">Você</span>':''}</div>`).join('')}</div>
-      ${state.member?.role==='admin'?`<div class="settings-card" style="margin-top:16px"><h3>Convites</h3>${state.invites.map(i => `<div class="expense"><span><b>${esc(i.email)}</b><small>${esc(i.role)}</small></span><strong>${i.used_at?'Usado':'Pendente'}</strong></div>`).join('') || '<div class="muted small">Nenhum convite criado.</div>'}</div>`:''}`;
-    if($('#invite')) $('#invite').onclick = openInvite;
+  function findProfileForTraveler(t){
+    const email=String(t.email||'').toLowerCase(),name=normalizePlace(t.name||t.display_name);
+    return state.profiles.find(p=>(email && String(p.email||'').toLowerCase()===email) || (name && normalizePlace(p.display_name)===name));
   }
 
-  function openInvite(){
-    modal(`<h2>Convidar participante</h2><div class="field"><label>E-mail</label><input id="invEmail" type="email" placeholder="pessoa@email.com"></div><div class="field"><label>Permissão</label><select id="invRole"><option value="member">Participante</option><option value="admin">Administrador</option></select></div><div class="actions"><button type="button" id="cancel" class="secondary">Cancelar</button><button type="button" id="saveInv" class="primary">Criar convite</button></div>`);
-    $('#cancel').onclick = closeModal;
-    $('#saveInv').onclick = async () => {
-      const email = $('#invEmail').value.trim().toLowerCase();
-      if(!email) return toast('Informe o e-mail');
-      if(state.demo){ state.invites.unshift({id:uid(),email,role:$('#invRole').value,created_at:new Date().toISOString()}); saveDemo(); closeModal(); renderPeople(); return; }
-      const {error} = await sb.from('trip_invites').upsert({email,role:$('#invRole').value,invited_by:state.session.user.id},{onConflict:'email'});
-      if(error) toast(error.message); else{ closeModal(); toast('Convite liberado'); loadAll(); }
+  function renderPeople(){
+    const travelers=availableTravelers().map(t=>({name:t.display_name,email:t.email||state.officialTravelers.find(o=>normalizePlace(o.name)===normalizePlace(t.display_name))?.email||'',profile:findProfileForTraveler({name:t.display_name,email:t.email})}));
+    $('#mainContent').innerHTML = `
+      <h1 class="page-title">Pessoas</h1><p class="page-subtitle">Contas, avatares e acesso dos participantes da viagem.</p>
+      <div class="person-grid access-grid">${travelers.map(t=>{
+        const p=t.profile,active=!!p;
+        return `<article class="person access-person">${p?.avatar_url?`<img class="person-avatar" src="${esc(p.avatar_url)}" alt="${esc(t.name)}">`:`<div class="person-avatar">${esc((t.name||'?')[0].toUpperCase())}</div>`}<div class="grow"><b>${esc(t.name||'Sem nome')}</b><div class="small muted">${esc(t.email||p?.email||'E-mail não definido')}</div><span class="access-status ${active?'online':'pending'}"><i></i>${active?'Conta ativa':'Acesso ainda não criado'}</span></div>${p?.id===state.session.user.id?'<span class="role">Você</span>':state.member?.role==='admin'?`<button class="secondary mini" data-manage-user="${esc(t.email||'')}" data-manage-name="${esc(t.name||'')}">${active?'Gerenciar':'Convidar'}</button>`:''}</article>`;
+      }).join('')}</div>
+      ${state.member?.role==='admin'?`<div class="settings-card" style="margin-top:16px"><div class="section-title"><h3>Acessos e convites</h3><button id="invite" class="primary">+ Novo acesso</button></div><p class="small muted">Crie uma conta com e-mail + senha temporária e gere um link para a pessoa entrar e definir a própria senha.</p>${state.invites.map(i => `<div class="expense"><span><b>${esc(i.email)}</b><small>${esc(i.role)}</small></span><strong>${i.used_at?'Ativo':'Preparado'}</strong></div>`).join('') || '<div class="muted small">Nenhum convite extra criado.</div>'}</div>`:''}`;
+    if($('#invite')) $('#invite').onclick = () => openManageTraveler({});
+    $$('[data-manage-user]').forEach(b=>b.onclick=()=>openManageTraveler({email:b.dataset.manageUser,name:b.dataset.manageName}));
+  }
+
+  async function callManageUser(payload){
+    if(state.demo){
+      const email=payload.email||'demo@example.com';
+      return {ok:true,user_id:`demo-${email}`,action_link:`${location.href.split('#')[0]}#demo-recovery`,existing:false};
+    }
+    const {data,error}=await sb.functions.invoke(cfg.userAdminFunction || 'manage-travel-user',{body:payload});
+    if(error) throw new Error(error.message || 'Falha na função administrativa');
+    if(!data?.ok) throw new Error(data?.error || 'Não foi possível gerenciar o usuário');
+    return data;
+  }
+
+  function showInviteLink(email,link){
+    modal(`<div class="sheet-head"><div><span class="eyebrow">ACESSO PRONTO</span><h2>Enviar para ${esc(email)}</h2></div><button type="button" id="cancel" class="sheet-close">×</button></div>
+      <p class="muted small">Este link autentica a recuperação da conta e permite que o participante defina uma nova senha. Envie somente para a pessoa correta.</p>
+      <div class="field"><label>Link de acesso / troca de senha</label><textarea id="inviteLink" readonly>${esc(link)}</textarea></div>
+      <div class="actions"><button type="button" id="copyInvite" class="primary">Copiar link</button></div>`);
+    $('#cancel').onclick=closeModal;
+    $('#copyInvite').onclick=async()=>{
+      const text=$('#inviteLink').value;
+      try{await navigator.clipboard.writeText(text);toast('Link copiado');}catch{$('#inviteLink').select();toast('Selecione e copie o link');}
     };
+  }
+
+  function openManageTraveler(t={}){
+    if(state.member?.role!=='admin') return toast('Somente administradores podem criar acessos');
+    const existing=findProfileForTraveler(t);
+    modal(`<div class="sheet-head"><div><span class="eyebrow">ADMINISTRAÇÃO</span><h2>${existing?'Gerenciar acesso':'Criar acesso'}</h2></div><button type="button" id="cancel" class="sheet-close">×</button></div>
+      <div class="field"><label>Nome</label><input id="admName" value="${esc(t.name||existing?.display_name||'')}"></div>
+      <div class="field"><label>E-mail</label><input id="admEmail" type="email" value="${esc(t.email||existing?.email||'')}"></div>
+      <div class="field"><label>Senha temporária</label><div class="password-row"><input id="admPassword" type="password" minlength="8" autocomplete="new-password" placeholder="Mínimo 8 caracteres"><button id="genPass" type="button" class="secondary mini">Gerar</button></div></div>
+      <p class="field-hint">A senha temporária não é salva no aplicativo. O ideal é enviar o link de troca de senha logo depois.</p>
+      <div class="field"><label>Permissão</label><select id="admRole"><option value="member">Participante</option><option value="admin">Administrador</option></select></div>
+      <div class="actions">${existing?'<button type="button" id="onlyLink" class="secondary">Gerar só link</button>':''}<span class="actions-spacer"></span><button type="button" id="saveAccess" class="primary">${existing?'Atualizar + gerar link':'Criar + gerar link'}</button></div>`);
+    $('#cancel').onclick=closeModal;
+    $('#genPass').onclick=()=>{const chars='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$';let v='';crypto.getRandomValues(new Uint32Array(14)).forEach(n=>v+=chars[n%chars.length]);$('#admPassword').value=v;$('#admPassword').type='text';};
+    const run=async(action)=>{
+      const email=$('#admEmail').value.trim().toLowerCase(),name=$('#admName').value.trim(),password=$('#admPassword').value,role=$('#admRole').value;
+      if(!email) return toast('Informe o e-mail');
+      if(action==='provision' && password.length<8) return toast('Informe uma senha temporária com pelo menos 8 caracteres');
+      const btn=action==='provision'?$('#saveAccess'):$('#onlyLink'); if(btn){btn.disabled=true;btn.textContent='Gerando…';}
+      try{
+        const result=await callManageUser({action,email,display_name:name,role,password:action==='provision'?password:undefined,redirect_to:location.href.split('#')[0]});
+        if(state.demo && action==='provision'){
+          const p={id:result.user_id,email,display_name:name||email.split('@')[0],avatar_url:'',avatar_path:null};state.profiles.push(p);state.invites.unshift({id:uid(),email,role,used_at:new Date().toISOString()});saveDemo();
+        }
+        closeModal();
+        showInviteLink(email,result.action_link);
+        if(!state.demo) setTimeout(loadAll,250);
+      }catch(e){toast(e.message);}finally{if(btn)btn.disabled=false;}
+    };
+    $('#saveAccess').onclick=()=>run('provision');
+    if($('#onlyLink')) $('#onlyLink').onclick=()=>run('recovery');
   }
 
   function renderSettings(){
     const s = state.settings || defaults;
     $('#mainContent').innerHTML = `
-      <h1 class="page-title">Ajustes</h1><p class="page-subtitle">Configurações compartilhadas da viagem.</p>
-      <div class="settings-card"><h3>Parâmetros compartilhados</h3>
-        <div class="field"><label>Nome da viagem</label><input id="sName" value="${esc(s.trip_name || 'Japão 2026')}"></div>
+      <h1 class="page-title">Ajustes</h1><p class="page-subtitle">Personalize a viagem e os parâmetros compartilhados.</p>
+      <div class="settings-card"><div class="settings-title-line"><div><span class="brand-kicker">SCHULTZ TRIP</span><h3>Identidade da viagem</h3></div><span class="connection-state ${state.connection}"><i></i>${state.connection==='online'?'Supabase conectado':state.connection==='connecting'?'Conectando':'Supabase offline'}</span></div>
+        <p class="small muted">“Schultz Trip” é a marca do aplicativo. O nome abaixo pode ser alterado para Japão 2026, Europa 2027 ou qualquer viagem futura.</p>
+        <div class="field"><label>Nome da viagem</label><input id="sName" value="${esc(s.trip_name || 'Japão 2026')}" placeholder="Ex.: Japão 2026"></div>
+        <div class="grid2"><div class="field"><label>Início</label><input id="sStart" type="date" value="${esc(s.period_start||defaults.period_start)}"></div><div class="field"><label>Fim</label><input id="sEnd" type="date" value="${esc(s.period_end||defaults.period_end)}"></div></div>
         <div class="field"><label>Viajantes</label><input id="sTrav" type="number" min="1" value="${Number(s.travelers || 4)}"></div>
         <div class="grid2"><div class="field"><label>Referência R$/¥</label><input id="sRate" type="number" step="0.0001" value="${Number(s.exchange_rate_brl_per_jpy || .034)}"></div><div class="field"><label>Referência R$/US$</label><input id="sRateUsd" type="number" step="0.01" value="${Number(s.exchange_rate_brl_per_usd || 5.4)}"></div></div>
         <div class="field"><label>Orçamento total R$</label><input id="sBudget" type="number" step="0.01" value="${Number(s.budget_brl || 50000)}"></div>
         <div class="actions"><button id="saveSettings" class="primary">Salvar para todos</button></div>
       </div>
-      <div class="settings-card"><h3>Base oficial</h3><p class="small muted">Pacote atualizado com <b>${state.packageData?.items?.length||0} atividades</b> e <b>${state.packageData?.expenses?.length||0} despesas</b> da planilha “CRONOGRAMA OFICIAL.xlsx”.</p>
-        <div class="actions"><button id="seed" class="secondary">Importar se estiver vazio</button>${state.member?.role==='admin'?'<button id="syncOfficial" class="danger">Substituir cronograma oficial</button>':''}</div>
+      <div class="settings-card"><h3>Base oficial</h3><p class="small muted">A planilha oficial contém <b>${state.packageData?.items?.length||0} atividades</b>, <b>${state.packageData?.lodgings?.length||0} hospedagens</b>, <b>${state.packageData?.transports?.length||0} trechos de transporte</b> e <b>${state.packageData?.expenses?.length||0} despesas</b>.</p>
+        <div class="actions"><button id="seed" class="secondary">Importar se estiver vazio</button>${state.member?.role==='admin'?'<button id="syncOfficial" class="danger">Sincronizar base oficial</button>':''}</div>
       </div>
-      <div class="settings-card"><h3>Conta</h3><button id="editProfile" class="secondary">Editar nome e foto</button> <button id="logout" class="danger">Sair</button></div>
-      ${state.demo?'<div class="settings-card"><h3>Modo demonstração</h3><p class="small muted">Supabase ainda não foi configurado. As alterações ficam neste navegador via localStorage.</p><button id="resetDemo" class="danger">Restaurar base oficial</button></div>':''}`;
+      <div class="settings-card"><h3>Conta</h3><div class="actions"><button id="editProfile" class="secondary">Editar nome e foto</button>${!state.demo?'<button id="changePassword" class="secondary">Trocar senha</button>':''}<button id="logout" class="danger">Sair</button></div></div>
+      ${state.demo?'<div class="settings-card"><h3>Modo demonstração</h3><p class="small muted">Supabase ainda não está configurado. As alterações ficam somente neste navegador.</p><button id="resetDemo" class="danger">Restaurar base oficial</button></div>':''}`;
 
     $('#saveSettings').onclick = saveSettings;
     $('#seed').onclick = seedData;
     if($('#syncOfficial')) $('#syncOfficial').onclick=syncOfficialData;
     $('#editProfile').onclick = openProfile;
+    if($('#changePassword')) $('#changePassword').onclick=()=>openForgotPassword(state.session?.user?.email||'');
     $('#logout').onclick = () => state.demo ? toast('Configure o Supabase para usar autenticação') : sb.auth.signOut();
-    if($('#resetDemo')) $('#resetDemo').onclick = () => { ['japan2026-demo-v5','japan2026-demo-v2','japan2026-demo'].forEach(k=>localStorage.removeItem(k)); location.reload(); };
+    if($('#resetDemo')) $('#resetDemo').onclick = () => { ['schultz-trip-demo-v6','japan2026-demo-v5','japan2026-demo-v2','japan2026-demo'].forEach(k=>localStorage.removeItem(k)); location.reload(); };
   }
 
   async function saveSettings(){
-    const p = {id:1,trip_name:$('#sName').value.trim(),travelers:Number($('#sTrav').value || 4),exchange_rate_brl_per_jpy:Number($('#sRate').value || .034),exchange_rate_brl_per_usd:Number($('#sRateUsd').value || 5.4),budget_brl:Number($('#sBudget').value || 0),period_start:state.settings?.period_start || defaults.period_start,period_end:state.settings?.period_end || defaults.period_end,updated_by:state.session.user.id,updated_at:new Date().toISOString()};
-    if(state.demo){ state.settings={...state.settings,...p}; saveDemo(); render(); toast('Parâmetros salvos'); }
+    const start=$('#sStart').value,end=$('#sEnd').value;
+    if(start && end && end<start) return toast('A data final deve ser após o início');
+    const p = {id:1,trip_name:$('#sName').value.trim()||'Minha viagem',travelers:Number($('#sTrav').value || 4),exchange_rate_brl_per_jpy:Number($('#sRate').value || .034),exchange_rate_brl_per_usd:Number($('#sRateUsd').value || 5.4),budget_brl:Number($('#sBudget').value || 0),period_start:start||defaults.period_start,period_end:end||defaults.period_end,updated_by:state.session.user.id,updated_at:new Date().toISOString()};
+    localStorage.setItem('schultz-trip-name',p.trip_name);
+    if(state.demo){ state.settings={...state.settings,...p}; saveDemo(); render(); toast('Nome e parâmetros salvos'); }
     else{
       const {error}=await sb.from('trip_settings').upsert(p);
-      toast(error ? error.message : 'Atualizado para todos');
+      toast(error ? error.message : 'Nome da viagem atualizado para todos');
     }
   }
 
   function itineraryPayload(x){
-    return {date:x.date,day:x.day,city:x.city,region:x.region,time:x.time,activity:x.activity,address:x.address,link:x.link||null,notes:x.notes,duration:x.duration,status:x.status,cost_jpy_per_person:Number(x.cost_jpy_per_person||0),cost_brl_per_person:Number(x.cost_brl_per_person||0),cost_brl_total:Number(x.cost_brl_total||0),sort_order:x.seq,source_file:x.source_file||null,source_row:x.source_row||null,updated_by:state.session.user.id};
+    return {date:x.date,day:x.day,city:x.city,region:x.region,time:x.time,activity:x.activity,address:x.address,link:x.link||null,notes:x.notes,duration:x.duration,status:x.status,cost_jpy_per_person:Number(x.cost_jpy_per_person||0),cost_brl_per_person:Number(x.cost_brl_per_person||0),cost_brl_total:Number(x.cost_brl_total||0),sort_order:x.seq||x.sort_order||0,source_file:x.source_file||null,source_row:x.source_row||null,updated_by:state.session.user.id};
   }
   function expensePayload(x){
     return {...x,split_member_ids:[],payer_id:null,updated_at:new Date().toISOString()};
+  }
+  function lodgingPayload(x){
+    return {city:x.city,period_label:x.period_label||null,name:x.name,address:x.address||null,check_info:x.check_info||null,phone:x.phone||null,notes:x.notes||null,url:x.url||null,cancellation:x.cancellation||null,rules:x.rules||null,platform:x.platform||null,status:x.status||null,check_in:x.check_in,check_out:x.check_out,related_expense_source_row:x.related_expense_source_row||null,source_file:x.source_file||null,source_row:x.source_row||null,updated_by:state.session.user.id};
+  }
+  function transportPayload(x){
+    return {date:x.date,time:x.time||null,origin:x.origin,destination:x.destination,departure:x.departure||null,arrival:x.arrival||null,mode:x.mode||null,service:x.service||null,duration:x.duration||null,fare_jpy_per_person:x.fare_jpy_per_person||null,fare_jpy_total:x.fare_jpy_total||null,reservation_required:x.reservation_required||null,advance_purchase:x.advance_purchase||null,official_url:x.official_url||null,notes:x.notes||null,sort_order:Number(x.sort_order||x.source_row||0),source_file:x.source_file||null,source_row:x.source_row||null,updated_by:state.session.user.id};
   }
 
   async function seedData(){
@@ -854,29 +1222,43 @@
     if(state.demo){
       state.items=data.items.map(x=>({...x,id:uid(),sort_order:x.seq}));
       state.expenses=(data.expenses||[]).map(x=>({...x,id:uid(),split_member_ids:[]}));
+      state.lodgings=(data.lodgings||[]).map(x=>({...x,id:uid()}));
+      state.transports=(data.transports||[]).map(x=>({...x,id:uid(),sort_order:x.source_row||0}));
       state.settings={...state.settings,...data.meta,budget_brl:Math.max(Number(state.settings?.budget_brl||0),Number(data.meta?.planned_total_brl||0))};
       saveDemo(); render(); toast('Base oficial restaurada'); return;
     }
-    if(state.items.length || state.expenses.length) return toast('Já existem dados. Use “Substituir cronograma oficial” se necessário.');
-    const items=data.items.map(itineraryPayload), expenses=(data.expenses||[]).map(expensePayload);
-    const ir=await sb.from('itinerary_items').insert(items); if(ir.error) return toast(ir.error.message);
-    const er=await sb.from('expenses').insert(expenses); if(er.error) return toast(er.error.message);
-    await sb.from('trip_settings').upsert({id:1,...data.meta,budget_brl:Math.max(50000,Number(data.meta.planned_total_brl||0)),updated_by:state.session.user.id,updated_at:new Date().toISOString()});
-    toast(`${items.length} atividades e ${expenses.length} despesas importadas`);
+    if(state.items.length || state.expenses.length || state.lodgings.length || state.transports.length) return toast('Já existem dados. Use “Sincronizar base oficial” se necessário.');
+    const items=data.items.map(itineraryPayload),expenses=(data.expenses||[]).map(expensePayload),lodgings=(data.lodgings||[]).map(lodgingPayload),transports=(data.transports||[]).map(transportPayload);
+    for(const [table,rows] of [['itinerary_items',items],['expenses',expenses],['lodgings',lodgings],['transports',transports]]){
+      if(!rows.length) continue; const r=await sb.from(table).insert(rows); if(r.error) return toast(`${table}: ${r.error.message}`);
+    }
+    await sb.from('trip_settings').upsert({id:1,trip_name:data.meta.trip_name,travelers:data.meta.travelers,exchange_rate_brl_per_jpy:data.meta.exchange_rate_brl_per_jpy,exchange_rate_brl_per_usd:data.meta.exchange_rate_brl_per_usd,budget_brl:Math.max(50000,Number(data.meta.planned_total_brl||0)),period_start:data.meta.period_start,period_end:data.meta.period_end,updated_by:state.session.user.id,updated_at:new Date().toISOString()});
+    toast(`Base importada: ${items.length} atividades, ${lodgings.length} hospedagens e ${transports.length} transportes`);
+    await loadAll();
   }
 
   async function syncOfficialData(){
     const data=await loadPackageData();
-    if(!confirm('Isso substituirá o cronograma atual pela planilha oficial. Despesas pessoais serão preservadas. Continuar?')) return;
-    if(state.demo){ await seedData(); return; }
-    const del=await sb.from('itinerary_items').delete().not('id','is',null);
-    if(del.error) return toast(del.error.message);
+    if(!confirm('Isso substituirá atividades, hospedagens, transportes e despesas oficiais pela planilha. Gastos pessoais e o nome personalizado da viagem serão preservados. Continuar?')) return;
+    if(state.demo){
+      const keep={...state.settings};
+      state.items=data.items.map(x=>({...x,id:uid(),sort_order:x.seq}));
+      state.expenses=state.expenses.filter(e=>e.source_file!=='CRONOGRAMA OFICIAL.xlsx').concat((data.expenses||[]).map(x=>({...x,id:uid(),split_member_ids:[]})));
+      state.lodgings=(data.lodgings||[]).map(x=>({...x,id:uid()}));
+      state.transports=(data.transports||[]).map(x=>({...x,id:uid(),sort_order:x.source_row||0}));
+      state.settings={...data.meta,...keep,trip_name:keep.trip_name||data.meta.trip_name,budget_brl:Math.max(Number(keep.budget_brl||0),Number(data.meta?.planned_total_brl||0))};
+      saveDemo(); render(); toast('Base oficial sincronizada sem alterar o nome da viagem'); return;
+    }
+    for(const table of ['itinerary_items','lodgings','transports']){
+      const del=await sb.from(table).delete().not('id','is',null); if(del.error) return toast(`${table}: ${del.error.message}`);
+    }
     const oldOfficial=await sb.from('expenses').delete().eq('source_file','CRONOGRAMA OFICIAL.xlsx');
     if(oldOfficial.error) return toast(oldOfficial.error.message);
-    const ir=await sb.from('itinerary_items').insert(data.items.map(itineraryPayload)); if(ir.error) return toast(ir.error.message);
-    const er=await sb.from('expenses').insert((data.expenses||[]).map(expensePayload)); if(er.error) return toast(er.error.message);
-    await sb.from('trip_settings').upsert({id:1,trip_name:data.meta.trip_name,travelers:data.meta.travelers,exchange_rate_brl_per_jpy:data.meta.exchange_rate_brl_per_jpy,exchange_rate_brl_per_usd:data.meta.exchange_rate_brl_per_usd,budget_brl:Math.max(Number(state.settings?.budget_brl||0),Number(data.meta.planned_total_brl||0)),period_start:data.meta.period_start,period_end:data.meta.period_end,updated_by:state.session.user.id,updated_at:new Date().toISOString()});
-    toast('Base oficial sincronizada');
+    for(const [table,rows] of [['itinerary_items',data.items.map(itineraryPayload)],['expenses',(data.expenses||[]).map(expensePayload)],['lodgings',(data.lodgings||[]).map(lodgingPayload)],['transports',(data.transports||[]).map(transportPayload)]]){
+      if(!rows.length) continue; const r=await sb.from(table).insert(rows); if(r.error) return toast(`${table}: ${r.error.message}`);
+    }
+    await sb.from('trip_settings').upsert({id:1,trip_name:state.settings?.trip_name||data.meta.trip_name,travelers:state.settings?.travelers||data.meta.travelers,exchange_rate_brl_per_jpy:state.settings?.exchange_rate_brl_per_jpy||data.meta.exchange_rate_brl_per_jpy,exchange_rate_brl_per_usd:state.settings?.exchange_rate_brl_per_usd||data.meta.exchange_rate_brl_per_usd,budget_brl:Math.max(Number(state.settings?.budget_brl||0),Number(data.meta.planned_total_brl||0)),period_start:state.settings?.period_start||data.meta.period_start,period_end:state.settings?.period_end||data.meta.period_end,updated_by:state.session.user.id,updated_at:new Date().toISOString()});
+    toast('Base oficial sincronizada sem alterar o nome da viagem');
     await loadAll();
   }
 
