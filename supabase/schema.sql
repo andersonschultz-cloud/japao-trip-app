@@ -34,13 +34,15 @@ create table if not exists public.trip_settings (
   trip_name text not null default 'Japão 2026',
   travelers integer not null default 4 check (travelers > 0),
   exchange_rate_brl_per_jpy numeric(12,6) not null default 0.034,
-  budget_brl numeric(14,2) not null default 30000,
-  period_start date not null default '2026-09-25',
+  exchange_rate_brl_per_usd numeric(12,6) not null default 5.4,
+  budget_brl numeric(14,2) not null default 50000,
+  period_start date not null default '2026-09-23',
   period_end date not null default '2026-10-14',
   updated_by uuid references auth.users(id),
   updated_at timestamptz not null default now()
 );
 
+alter table public.trip_settings add column if not exists exchange_rate_brl_per_usd numeric(12,6) not null default 5.4;
 insert into public.trip_settings(id) values (1) on conflict (id) do nothing;
 
 create table if not exists public.itinerary_items (
@@ -52,6 +54,7 @@ create table if not exists public.itinerary_items (
   "time" text,
   activity text not null,
   address text,
+  link text,
   notes text,
   duration text,
   status text not null default 'N/A',
@@ -59,17 +62,23 @@ create table if not exists public.itinerary_items (
   cost_brl_per_person numeric(14,2) not null default 0,
   cost_brl_total numeric(14,2) not null default 0,
   sort_order integer not null default 0,
+  source_file text,
+  source_row integer,
   updated_by uuid references auth.users(id),
   updated_at timestamptz not null default now()
 );
+alter table public.itinerary_items add column if not exists link text;
+alter table public.itinerary_items add column if not exists source_file text;
+alter table public.itinerary_items add column if not exists source_row integer;
 create index if not exists itinerary_date_sort_idx on public.itinerary_items(date,sort_order);
+create index if not exists itinerary_source_idx on public.itinerary_items(source_file,source_row);
 
 create table if not exists public.expenses (
   id uuid primary key default gen_random_uuid(),
   description text not null,
   category text not null default 'Outros',
   spent_at date not null default current_date,
-  currency text not null default 'BRL' check (currency in ('BRL','JPY')),
+  currency text not null default 'BRL',
   amount numeric(14,2) not null check (amount >= 0),
   payer_id uuid references auth.users(id),
   notes text,
@@ -82,6 +91,24 @@ create index if not exists expenses_spent_at_idx on public.expenses(spent_at des
 alter table public.expenses add column if not exists expense_type text not null default 'shared';
 alter table public.expenses add column if not exists split_count integer not null default 4;
 alter table public.expenses add column if not exists personal_for_id uuid references auth.users(id);
+alter table public.expenses add column if not exists personal_for_name text;
+alter table public.expenses add column if not exists split_member_ids uuid[] not null default '{}';
+alter table public.expenses add column if not exists split_member_names text[] not null default '{}';
+alter table public.expenses add column if not exists rate_brl_per_unit numeric(16,8);
+alter table public.expenses add column if not exists payment_status text;
+alter table public.expenses add column if not exists payment_method text;
+alter table public.expenses add column if not exists platform text;
+alter table public.expenses add column if not exists responsible_name text;
+alter table public.expenses add column if not exists original_amount numeric(14,2);
+alter table public.expenses add column if not exists cashback_brl numeric(14,2);
+alter table public.expenses add column if not exists source_file text;
+alter table public.expenses add column if not exists source_row integer;
+alter table public.expenses alter column spent_at drop not null;
+
+do $$ begin
+  alter table public.expenses drop constraint if exists expenses_currency_check;
+  alter table public.expenses add constraint expenses_currency_check check (currency in ('BRL','USD','JPY'));
+exception when duplicate_object then null; end $$;
 do $$ begin
   alter table public.expenses add constraint expenses_type_check check (expense_type in ('shared','personal'));
 exception when duplicate_object then null; end $$;
@@ -90,6 +117,7 @@ do $$ begin
 exception when duplicate_object then null; end $$;
 create index if not exists expenses_type_idx on public.expenses(expense_type);
 create index if not exists expenses_personal_for_idx on public.expenses(personal_for_id);
+create index if not exists expenses_source_idx on public.expenses(source_file,source_row);
 
 -- Perfil automático para novos usuários.
 create or replace function public.handle_new_user()

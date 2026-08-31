@@ -20,15 +20,70 @@
   };
 
   const defaults = {
-    trip_name:'Japão 2026', travelers:4, exchange_rate_brl_per_jpy:.034,
-    budget_brl:30000, period_start:'2026-09-25', period_end:'2026-10-14'
+    trip_name:'Japão 2026', travelers:4, exchange_rate_brl_per_jpy:.034, exchange_rate_brl_per_usd:5.4,
+    budget_brl:50000, period_start:'2026-09-23', period_end:'2026-10-14'
   };
 
   const state = {
     route:'agenda', session:null, member:null, profile:null, settings:null,
     items:[], expenses:[], profiles:[], invites:[], filterDate:'all', filterCity:'all', filterStatus:'all',
-    channel:null, demo:!configured
+    channel:null, demo:!configured, packageData:null, officialTravelers:[],
+    rates:{brlPerUnit:{BRL:1,USD:null,JPY:null},updatedAt:null,status:'idle'}
   };
+
+  async function loadPackageData(){
+    if(state.packageData) return state.packageData;
+    const data = await fetch('./data/cronograma.json').then(r => r.json());
+    state.packageData = data;
+    state.officialTravelers = data.meta?.travelers_list || [];
+    return data;
+  }
+
+  function fallbackBrlPerUnit(currency){
+    if(currency === 'BRL') return 1;
+    if(currency === 'USD') return Number(state.settings?.exchange_rate_brl_per_usd || defaults.exchange_rate_brl_per_usd);
+    if(currency === 'JPY') return Number(state.settings?.exchange_rate_brl_per_jpy || defaults.exchange_rate_brl_per_jpy);
+    return 1;
+  }
+
+  function liveBrlPerUnit(currency){
+    return Number(state.rates?.brlPerUnit?.[currency] || 0) || fallbackBrlPerUnit(currency);
+  }
+
+  function convertCurrency(amount,from,to){
+    const value = Number(amount || 0);
+    if(!Number.isFinite(value)) return 0;
+    if(from === to) return value;
+    const inBRL = value * liveBrlPerUnit(from);
+    return inBRL / liveBrlPerUnit(to);
+  }
+
+  async function refreshRates(silent=false){
+    state.rates.status='loading';
+    try{
+      const [usdRes,jpyRes] = await Promise.all([
+        fetch('https://api.frankfurter.dev/v2/rate/BRL/USD',{cache:'no-store'}),
+        fetch('https://api.frankfurter.dev/v2/rate/BRL/JPY',{cache:'no-store'})
+      ]);
+      if(!usdRes.ok || !jpyRes.ok) throw new Error('Cotação indisponível');
+      const [usd,jpy] = await Promise.all([usdRes.json(),jpyRes.json()]);
+      if(!usd.rate || !jpy.rate) throw new Error('Resposta de cotação inválida');
+      state.rates = {
+        brlPerUnit:{BRL:1,USD:1/Number(usd.rate),JPY:1/Number(jpy.rate)},
+        updatedAt:new Date().toISOString(),status:'ok'
+      };
+      localStorage.setItem('japan2026-rates-v1',JSON.stringify(state.rates));
+      if(state.route==='custos') renderCosts();
+      if(!silent) toast('Cotações atualizadas');
+    }catch(err){
+      const cached=localStorage.getItem('japan2026-rates-v1');
+      if(cached){
+        try{ state.rates={...JSON.parse(cached),status:'cached'}; }catch{}
+      }else state.rates.status='fallback';
+      if(state.route==='custos') renderCosts();
+      if(!silent) toast('Usando a última cotação disponível');
+    }
+  }
 
   function toast(msg){
     const t = $('#toast');
@@ -66,35 +121,41 @@
   }
 
   async function demoInit(){
-    const raw = localStorage.getItem('japan2026-demo-v2') || localStorage.getItem('japan2026-demo');
+    const raw = localStorage.getItem('japan2026-demo-v5');
     if(raw){
       Object.assign(state, JSON.parse(raw));
       state.demo = true;
       state.route = 'agenda';
-      if(!state.profile) state.profile = {id:'demo-user',display_name:'Schultz',email:'demo@local',avatar_url:''};
+      await loadPackageData();
       return;
     }
-    const data = await fetch('./data/cronograma.json').then(r => r.json());
-    state.session = {user:{id:'demo-user',email:'demo@local'}};
+    const data = await loadPackageData();
+    const demoProfiles = (data.meta?.travelers_list || []).map((t,i)=>({
+      id:`demo-traveler-${i+1}`,display_name:t.name,email:'',avatar_url:'',avatar_path:null
+    }));
+    state.session = {user:{id:'demo-traveler-1',email:'demo@local'}};
     state.member = {role:'admin'};
-    state.profile = {id:'demo-user',display_name:'Schultz',email:'demo@local',avatar_url:'',avatar_path:null};
-    state.settings = {...defaults,...data.meta};
+    state.profile = demoProfiles[0] || {id:'demo-traveler-1',display_name:'Viajante',email:'demo@local',avatar_url:'',avatar_path:null};
+    state.settings = {...defaults,...data.meta,budget_brl:Math.max(defaults.budget_brl,Number(data.meta?.planned_total_brl||0))};
     state.items = data.items.map(x => ({...x,id:uid(),sort_order:x.seq,updated_at:new Date().toISOString()}));
-    state.expenses = [];
-    state.profiles = [state.profile];
+    state.expenses = (data.expenses || []).map(x=>({...x,id:uid(),split_member_ids:[],updated_at:new Date().toISOString()}));
+    state.profiles = demoProfiles;
     state.invites = [];
     saveDemo();
   }
 
   function saveDemo(){
     if(!state.demo) return;
-    localStorage.setItem('japan2026-demo-v2', JSON.stringify({
+    localStorage.setItem('japan2026-demo-v5', JSON.stringify({
       session:state.session, member:state.member, profile:state.profile, settings:state.settings,
       items:state.items, expenses:state.expenses, profiles:state.profiles, invites:state.invites
     }));
   }
 
   async function init(){
+    await loadPackageData();
+    const cachedRates=localStorage.getItem('japan2026-rates-v1');
+    if(cachedRates){ try{ state.rates={...JSON.parse(cachedRates),status:'cached'}; }catch{} }
     const requestedRoute = location.hash.replace('#','');
     if(['agenda','custos','pessoas','ajustes'].includes(requestedRoute)) state.route = requestedRoute;
     $$('.nav-btn').forEach(b => b.addEventListener('click', () => nav(b.dataset.route)));
@@ -107,6 +168,7 @@
       renderProfileButton();
       $$('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.route === state.route));
       render();
+      refreshRates(true);
       return;
     }
 
@@ -119,6 +181,7 @@
     });
     if(!session) renderAuth();
     else await loadAll();
+    refreshRates(true);
   }
 
   function renderAuth(){
@@ -270,7 +333,7 @@
     const items = filteredItems();
     const pendingItems = state.items.filter(x => normStatus(x.status).startsWith('PENDENTE'));
     const pending = pendingItems.length;
-    const estimate = state.items.reduce((a,x) => a + Number(x.cost_brl_total || 0),0);
+    const estimate = Number(state.packageData?.meta?.planned_total_brl || state.expenses.filter(e=>expenseType(e)==='shared').reduce((a,e)=>a+expenseBRL(e),0));
     const c = countdown();
     const activeFilters = [state.filterDate,state.filterCity,state.filterStatus].filter(v => v !== 'all').length;
 
@@ -325,6 +388,7 @@
       <h3>${esc(x.activity)}</h3>
       <div class="meta"><span>⌖ ${esc(x.region || x.city || '')}</span>${x.duration?`<span>◷ ${esc(x.duration)}</span>`:''}</div>
       ${x.notes?`<div class="notes">${esc(x.notes)}</div>`:''}
+      ${x.link?`<a class="activity-link" href="${esc(x.link)}" target="_blank" rel="noopener">Abrir link da atividade ↗</a>`:''}
       <div class="cost-line"><span>${Number(x.cost_brl_total || 0)>0?money(x.cost_brl_total):''}</span><button class="linklike" data-edit-item="${esc(x.id)}">Editar</button></div>
     </article>`;
   }
@@ -378,7 +442,7 @@
   }
 
   function openDashboardDetail(type){
-    const estimate = state.items.reduce((a,x)=>a+Number(x.cost_brl_total||0),0);
+    const estimate = Number(state.packageData?.meta?.planned_total_brl || state.expenses.filter(e=>expenseType(e)==='shared').reduce((a,e)=>a+expenseBRL(e),0));
     if(type==='activities'){
       modal(`<div class="sheet-head"><div><span class="eyebrow">DASHBOARD</span><h2>${state.items.length} atividades</h2></div><button id="closeSheet" class="sheet-close">×</button></div>${dashboardList(state.items.slice().sort((a,b)=>String(a.date).localeCompare(String(b.date)) || Number(a.sort_order||0)-Number(b.sort_order||0)))}`);
     }else if(type==='pending'){
@@ -387,10 +451,10 @@
       const cp=p.filter(x=>normStatus(x.status)==='PENDENTE DE COMPRA').length;
       modal(`<div class="sheet-head"><div><span class="eyebrow">DASHBOARD</span><h2>${p.length} pendências</h2></div><button id="closeSheet" class="sheet-close">×</button></div><div class="mini-kpis"><button data-pending-filter="PENDENTE DE AGENDAMENTO"><b>${ag}</b><span>agendamentos</span></button><button data-pending-filter="PENDENTE DE COMPRA"><b>${cp}</b><span>compras</span></button></div>${dashboardList(p,'Nenhuma pendência 🎉')}`);
     }else if(type==='travelers'){
-      const members=state.profiles;
+      const members=availableTravelers();
       modal(`<div class="sheet-head"><div><span class="eyebrow">DASHBOARD</span><h2>Viajantes</h2></div><button id="closeSheet" class="sheet-close">×</button></div><div class="person-grid">${members.map(p=>`<div class="person">${p.avatar_url?`<img class="person-avatar" src="${esc(p.avatar_url)}" alt="${esc(p.display_name||'Participante')}">`:`<div class="person-avatar">${esc((p.display_name||p.email||'?')[0].toUpperCase())}</div>`}<div class="grow"><b>${esc(p.display_name||'Sem nome')}</b><div class="small muted">${esc(p.email||'')}</div></div>${p.id===state.session.user.id?'<span class="role">Você</span>':''}</div>`).join('') || '<div class="empty">Nenhum viajante carregado.</div>'}</div>`);
     }else if(type==='estimate'){
-      const rows=plannedByCity();
+      const rows=actualByCategory('shared');
       modal(`<div class="sheet-head"><div><span class="eyebrow">DASHBOARD</span><h2>Custo estimado</h2></div><button id="closeSheet" class="sheet-close">×</button></div><div class="big-value">${money(estimate)}<small>planejado no cronograma</small></div><div class="chart-card flat">${rows.length?bars(rows):'<div class="empty">Sem custos informados.</div>'}</div>`);
     }
     if($('#closeSheet')) $('#closeSheet').onclick=closeModal;
@@ -405,13 +469,14 @@
 
   function openItem(x=null){
     const editing=!!x?.id;
-    const base=x || {date:state.filterDate!=='all'?state.filterDate:(state.settings?.period_start||defaults.period_start),time:'',activity:'',city:state.filterCity!=='all'?state.filterCity:'',region:'',address:'',notes:'',duration:'',status:'N/A',cost_brl_total:0};
+    const base=x || {date:state.filterDate!=='all'?state.filterDate:(state.settings?.period_start||defaults.period_start),time:'',activity:'',city:state.filterCity!=='all'?state.filterCity:'',region:'',address:'',link:'',notes:'',duration:'',status:'N/A',cost_brl_total:0};
     modal(`<div class="sheet-head"><div><span class="eyebrow">CRONOGRAMA</span><h2>${editing?'Editar atividade':'Nova atividade'}</h2></div><button type="button" id="cancel" class="sheet-close">×</button></div>
       <div class="grid2"><div class="field"><label>Data</label><input id="iDate" type="date" value="${esc(base.date||'')}"></div><div class="field"><label>Horário</label><input id="iTime" placeholder="09:00" value="${esc(base.time||'')}"></div></div>
       <div class="field"><label>Atividade</label><input id="iActivity" placeholder="Ex.: Visitar Tokyo Skytree" value="${esc(base.activity||'')}"></div>
       <div class="grid2"><div class="field"><label>Cidade</label><input id="iCity" placeholder="Tokyo" value="${esc(base.city||'')}"></div><div class="field"><label>Região</label><input id="iRegion" placeholder="Asakusa" value="${esc(base.region||'')}"></div></div>
       <div class="field"><label>Duração</label><input id="iDuration" placeholder="Ex.: 2h" value="${esc(base.duration||'')}"></div>
       <div class="field"><label>Endereço</label><input id="iAddress" value="${esc(base.address||'')}"></div>
+      <div class="field"><label>Link</label><input id="iLink" inputmode="url" placeholder="https://..." value="${esc(base.link||'')}"></div>
       <div class="field"><label>Observações</label><textarea id="iNotes">${esc(base.notes||'')}</textarea></div>
       <div class="grid2"><div class="field"><label>Status</label><select id="iStatus">${['N/A','PENDENTE DE AGENDAMENTO','PENDENTE DE COMPRA','RESERVADO','CONFIRMADO'].map(v => `<option ${normStatus(base.status)===v?'selected':''}>${v}</option>`).join('')}</select></div><div class="field"><label>Custo total R$</label><input id="iCost" type="number" min="0" step="0.01" value="${Number(base.cost_brl_total || 0)}"></div></div>
       <div class="actions item-actions">${editing?'<button type="button" id="deleteItem" class="danger">Excluir</button>':''}<span class="actions-spacer"></span><button type="button" id="saveItem" class="primary">${editing?'Salvar':'Criar atividade'}</button></div>`);
@@ -421,7 +486,7 @@
       const date=$('#iDate').value;
       if(!activity) return toast('Informe o nome da atividade');
       if(!date) return toast('Informe a data');
-      const patch = {date,time:$('#iTime').value.trim(),activity,city:$('#iCity').value.trim(),region:$('#iRegion').value.trim(),duration:$('#iDuration').value.trim(),address:$('#iAddress').value.trim(),notes:$('#iNotes').value.trim(),status:$('#iStatus').value,cost_brl_total:Number($('#iCost').value || 0),updated_at:new Date().toISOString(),updated_by:state.session.user.id};
+      const patch = {date,time:$('#iTime').value.trim(),activity,city:$('#iCity').value.trim(),region:$('#iRegion').value.trim(),duration:$('#iDuration').value.trim(),address:$('#iAddress').value.trim(),link:$('#iLink').value.trim(),notes:$('#iNotes').value.trim(),status:$('#iStatus').value,cost_brl_total:Number($('#iCost').value || 0),updated_at:new Date().toISOString(),updated_by:state.session.user.id};
       if(!editing) patch.sort_order=nextSortOrder(date);
       if(state.demo){
         if(editing) Object.assign(x,patch); else state.items.push({...patch,id:uid()});
@@ -441,13 +506,19 @@
   }
 
   function expenseBRL(e){
-    return e.currency === 'JPY' ? Number(e.amount || 0) * Number(state.settings?.exchange_rate_brl_per_jpy || .034) : Number(e.amount || 0);
+    const currency=(e.currency || 'BRL').toUpperCase();
+    const rate = Number(e.rate_brl_per_unit || 0) || liveBrlPerUnit(currency);
+    return Number(e.amount || 0) * rate;
   }
 
   function expenseType(e){ return e.expense_type === 'personal' ? 'personal' : 'shared'; }
   function expenseSplitCount(e){
-    const travelers = Math.max(1,Number(state.settings?.travelers || 4));
-    return expenseType(e) === 'personal' ? 1 : Math.max(1,Number(e.split_count || travelers));
+    if(expenseType(e) === 'personal') return 1;
+    const named=Array.isArray(e.split_member_names)?e.split_member_names.filter(Boolean):[];
+    if(named.length) return named.length;
+    const ids=Array.isArray(e.split_member_ids)?e.split_member_ids.filter(Boolean):[];
+    if(ids.length) return ids.length;
+    return Math.max(1,Number(e.split_count || state.settings?.travelers || 4));
   }
   function expensePerPersonBRL(e){ return expenseBRL(e) / expenseSplitCount(e); }
   function personName(id){
@@ -455,12 +526,24 @@
     return p?.display_name || p?.email || (String(id) === String(state.session?.user?.id) ? 'Você' : 'Participante');
   }
 
-  function plannedByCity(){
-    return Object.entries(state.items.reduce((acc,x) => {
-      const v = Number(x.cost_brl_total || 0);
-      if(v > 0){ const key = x.city || 'Outros'; acc[key] = (acc[key] || 0) + v; }
-      return acc;
-    },{})).sort((a,b) => b[1]-a[1]);
+  function availableTravelers(){
+    const merged=[];
+    const seen=new Set();
+    [...state.profiles,...(state.officialTravelers||[]).map((t,i)=>({id:null,display_name:t.name,official_index:i}))].forEach(p=>{
+      const name=(p.display_name || p.email || '').trim();
+      if(!name) return;
+      const k=name.toLocaleLowerCase('pt-BR');
+      if(seen.has(k)) return;
+      seen.add(k); merged.push({...p,display_name:name});
+    });
+    return merged;
+  }
+
+  function splitNames(e){
+    const names=Array.isArray(e.split_member_names)?e.split_member_names.filter(Boolean):[];
+    if(names.length) return names;
+    const ids=Array.isArray(e.split_member_ids)?e.split_member_ids.filter(Boolean):[];
+    return ids.map(personName);
   }
 
   function actualByCategory(type='all'){
@@ -475,10 +558,26 @@
   function personalByPerson(){
     return Object.entries(state.expenses.reduce((acc,e) => {
       if(expenseType(e) !== 'personal') return acc;
-      const key = personName(e.personal_for_id || e.payer_id);
+      const key = e.personal_for_name || personName(e.personal_for_id || e.payer_id);
       acc[key] = (acc[key] || 0) + expenseBRL(e);
       return acc;
     },{})).sort((a,b) => b[1]-a[1]);
+  }
+
+  function sharedByTraveler(){
+    const acc={};
+    state.expenses.forEach(e=>{
+      if(expenseType(e)!=='shared') return;
+      const names=splitNames(e), n=expenseSplitCount(e), total=expenseBRL(e);
+      if(names.length){
+        const share=total/n;
+        names.forEach(name=>{acc[name]=(acc[name]||0)+share;});
+      }else{
+        const key=`Não especificado (${n} ${n===1?'pessoa':'pessoas'})`;
+        acc[key]=(acc[key]||0)+total;
+      }
+    });
+    return Object.entries(acc).sort((a,b)=>b[1]-a[1]);
   }
 
   function bars(entries){
@@ -486,59 +585,82 @@
     return entries.map(([name,value]) => `<div class="chart-row"><span>${esc(name)}</span><div class="bar"><i style="width:${Math.max(3,Math.min(100,value/max*100))}%"></i></div><strong>${money(value)}</strong></div>`).join('');
   }
 
+  function formatCurrency(amount,currency){
+    currency=(currency||'BRL').toUpperCase();
+    if(currency==='JPY') return `¥ ${Math.round(Number(amount||0)).toLocaleString('pt-BR')}`;
+    return Number(amount||0).toLocaleString('pt-BR',{style:'currency',currency});
+  }
+
+  function rateAgeLabel(){
+    if(!state.rates.updatedAt) return 'cotação de referência da planilha';
+    const d=new Date(state.rates.updatedAt);
+    return `${state.rates.status==='cached'?'última cotação salva':'atualizado'} ${d.toLocaleDateString('pt-BR')} ${d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}`;
+  }
+
   function renderCosts(){
-    const allActual = state.expenses.reduce((a,e) => a + expenseBRL(e),0);
-    const sharedActual = state.expenses.filter(e => expenseType(e)==='shared').reduce((a,e) => a + expenseBRL(e),0);
+    const allRegistered = state.expenses.reduce((a,e) => a + expenseBRL(e),0);
+    const sharedRegistered = state.expenses.filter(e => expenseType(e)==='shared').reduce((a,e) => a + expenseBRL(e),0);
     const personalActual = state.expenses.filter(e => expenseType(e)==='personal').reduce((a,e) => a + expenseBRL(e),0);
-    const sharedPerPerson = state.expenses.filter(e => expenseType(e)==='shared').reduce((a,e) => a + expensePerPersonBRL(e),0);
-    const estimate = state.items.reduce((a,x) => a + Number(x.cost_brl_total || 0),0);
+    const travelersCount=Math.max(1,Number(state.settings?.travelers||4));
+    const sharedAverage=sharedRegistered/travelersCount;
+    const paidShared = state.expenses.filter(e=>expenseType(e)==='shared' && String(e.payment_status||'').toUpperCase()==='PAGO').reduce((a,e)=>a+expenseBRL(e),0);
+    const programmed = state.expenses.filter(e=>expenseType(e)==='shared' && String(e.payment_status||'').toUpperCase()==='PROGRAMADO').reduce((a,e)=>a+expenseBRL(e),0);
+    const estimate = Number(state.packageData?.meta?.planned_total_brl || sharedRegistered);
     const budget = Number(state.settings?.budget_brl || 0);
-    const travelers = Math.max(1,Number(state.settings?.travelers || 4));
-    const plannedPerPerson = state.items.reduce((a,x) => a + Number(x.cost_brl_per_person || 0),0) || (estimate / travelers);
-    const planned = plannedByCity();
     const sharedCats = actualByCategory('shared');
     const personalCats = actualByCategory('personal');
     const personalPeople = personalByPerson();
-    const jpySpent = state.expenses.filter(e => e.currency === 'JPY').reduce((a,e) => a + Number(e.amount || 0),0);
-    const pct = budget > 0 ? Math.min(100,(sharedActual/budget)*100) : 0;
+    const sharedPeople = sharedByTraveler();
+    const pct = budget > 0 ? Math.min(100,(sharedRegistered/budget)*100) : 0;
 
     $('#mainContent').innerHTML = `
       <h1 class="page-title">Custos</h1>
-      <p class="page-subtitle">Despesas compartilhadas divididas entre os viajantes + gastos pessoais separados.</p>
+      <p class="page-subtitle">Planejamento oficial + despesas compartilhadas e pessoais, com conversão BRL / USD / JPY.</p>
       <section class="hero">
-        <div class="eyebrow">Custo compartilhado</div>
-        <h1>${money(sharedActual)}</h1>
-        <div class="muted small">${money(sharedPerPerson)} por pessoa • ${state.expenses.filter(e=>expenseType(e)==='shared').length} lançamentos compartilhados</div>
+        <div class="eyebrow">Planejado na planilha oficial</div>
+        <h1>${money(estimate)}</h1>
+        <div class="muted small">${state.expenses.filter(e=>expenseType(e)==='shared').length} despesas compartilhadas • divisão individual detalhada abaixo</div>
         <div class="kpis">
-          <div class="kpi"><b>${money(sharedPerPerson)}</b><span>gasto por pessoa</span></div>
-          <div class="kpi"><b>${money(plannedPerPerson)}</b><span>planejado por pessoa</span></div>
+          <div class="kpi"><b>${money(sharedAverage)}</b><span>média geral / viajante</span></div>
+          <div class="kpi"><b>${money(paidShared)}</b><span>já pago</span></div>
+          <div class="kpi"><b>${money(programmed)}</b><span>programado</span></div>
           <div class="kpi"><b>${money(personalActual)}</b><span>gastos pessoais</span></div>
-          <div class="kpi"><b>${money(allActual)}</b><span>total registrado</span></div>
         </div>
       </section>
+
+      <div class="section-title"><h2>Conversor de moedas</h2><button id="refreshRates" class="secondary compact">Atualizar</button></div>
+      <div class="chart-card currency-card">
+        <div class="currency-grid">
+          <div class="field"><label>Valor</label><input id="fxAmount" type="number" inputmode="decimal" min="0" step="0.01" value="1000"></div>
+          <div class="currency-pair">
+            <div class="field"><label>De</label><select id="fxFrom"><option>BRL</option><option>USD</option><option>JPY</option></select></div>
+            <button type="button" id="fxSwap" class="swap-button" aria-label="Inverter moedas">⇄</button>
+            <div class="field"><label>Para</label><select id="fxTo"><option>JPY</option><option>USD</option><option>BRL</option></select></div>
+          </div>
+        </div>
+        <div class="conversion-result"><span id="fxInputLabel"></span><strong id="fxResult">—</strong><small id="fxRateInfo">${esc(rateAgeLabel())}</small></div>
+        <p class="field-hint">Cotação online pela Frankfurter. Sem chave de API; em caso de falha, o app usa a última cotação salva ou a referência da planilha.</p>
+      </div>
 
       <div class="section-title"><h2>Visão geral</h2><button id="addExpense" class="primary">+ Lançar</button></div>
       <div class="chart-card">
         <div class="cost-overview">
           <div class="ring" style="--progress:${pct*3.6}deg"><div class="ring-label"><b>${pct.toFixed(0)}%</b><span>do orçamento</span></div></div>
           <div class="overview-copy">
-            <div class="overview-line"><span>Compartilhado</span><strong>${money(sharedActual)}</strong></div>
-            <div class="overview-line"><span>Por pessoa</span><strong>${money(sharedPerPerson)}</strong></div>
+            <div class="overview-line"><span>Compartilhado</span><strong>${money(sharedRegistered)}</strong></div>
+            <div class="overview-line"><span>Pago</span><strong>${money(paidShared)}</strong></div>
+            <div class="overview-line"><span>Programado</span><strong>${money(programmed)}</strong></div>
             <div class="overview-line"><span>Pessoal</span><strong>${money(personalActual)}</strong></div>
-            <div class="overview-line"><span>Planejado</span><strong>${money(estimate)}</strong></div>
-            <div class="overview-line"><span>Orçamento</span><strong>${money(budget)}</strong></div>
+            <div class="overview-line"><span>Total registrado</span><strong>${money(allRegistered)}</strong></div>
           </div>
         </div>
       </div>
 
-      <div class="section-title"><h2>Planejado por cidade</h2><span class="muted small">dados da planilha</span></div>
-      <div class="chart-card">
-        <div class="chart-card-head"><div><h3>Distribuição dos custos previstos</h3><p>Valores do cronograma; média planejada de ${money(plannedPerPerson)} por pessoa.</p></div><div class="chart-total"><b>${money(estimate)}</b><span>TOTAL</span></div></div>
-        ${planned.length ? bars(planned) : '<div class="empty">Nenhum custo planejado encontrado.</div>'}
-      </div>
+      <div class="section-title"><h2>Compartilhados por categoria</h2><span class="muted small">dados da planilha + lançamentos</span></div>
+      <div class="chart-card">${sharedCats.length ? bars(sharedCats) : '<div class="empty">Ainda não há gastos compartilhados.</div>'}</div>
 
-      <div class="section-title"><h2>Compartilhados por categoria</h2></div>
-      <div class="chart-card">${sharedCats.length ? bars(sharedCats) : '<div class="empty">Ainda não há gastos compartilhados lançados.</div>'}</div>
+      <div class="section-title"><h2>Gasto por viajante</h2><span class="muted small">considera apenas quem participa de cada despesa</span></div>
+      <div class="chart-card">${sharedPeople.length ? bars(sharedPeople) : '<div class="empty">Nenhuma divisão por viajante disponível.</div>'}</div>
 
       <div class="section-title"><h2>Gastos pessoais</h2><span class="muted small">não entram na divisão</span></div>
       <div class="chart-card">
@@ -547,57 +669,102 @@
       </div>
       ${personalPeople.length ? `<div class="chart-card"><div class="chart-card-head"><div><h3>Pessoal por viajante</h3><p>Total individual de cada participante.</p></div></div>${bars(personalPeople)}</div>` : ''}
 
-      <div class="section-title"><h2>Lançamentos</h2><span class="muted small">Cotação ¥: ${Number(state.settings?.exchange_rate_brl_per_jpy || 0).toFixed(3)}</span></div>
+      <div class="section-title"><h2>Lançamentos</h2><span class="muted small">${state.expenses.length} registros</span></div>
       <div class="expense-list">${state.expenses.map(e => {
         const personal = expenseType(e)==='personal';
-        const detail = personal ? `Pessoal • ${personName(e.personal_for_id || e.payer_id)}` : `Compartilhado • ${expenseSplitCount(e)} pessoa${expenseSplitCount(e)>1?'s':''} • ${money(expensePerPersonBRL(e))}/pessoa`;
-        return `<button class="expense" data-exp="${e.id}"><span><b>${esc(e.description)}</b><small>${esc(e.category || 'Outros')} • ${esc(e.spent_at || '')}</small><small class="expense-kind ${personal?'personal':'shared'}">${esc(detail)}</small></span><strong>${e.currency==='JPY'?jpy(e.amount):money(e.amount)}</strong></button>`;
+        const names=splitNames(e);
+        const who=names.length?names.map(n=>n.split(' ')[0]).join(', '):`${expenseSplitCount(e)} pessoa${expenseSplitCount(e)>1?'s':''}`;
+        const detail = personal ? `Pessoal • ${e.personal_for_name || personName(e.personal_for_id || e.payer_id)}` : `Compartilhado • ${who} • ${money(expensePerPersonBRL(e))}/pessoa`;
+        const status=e.payment_status?` • ${e.payment_status}`:'';
+        return `<button class="expense" data-exp="${e.id}"><span><b>${esc(e.description)}</b><small>${esc(e.category || 'Outros')}${esc(status)}</small><small class="expense-kind ${personal?'personal':'shared'}">${esc(detail)}</small></span><strong>${formatCurrency(e.amount,e.currency)}</strong></button>`;
       }).join('') || '<div class="empty">Nenhum gasto registrado ainda.</div>'}</div>`;
 
     $('#addExpense').onclick = () => openExpense();
     $$('[data-exp]').forEach(b => b.onclick = () => openExpense(state.expenses.find(e => String(e.id) === b.dataset.exp)));
+    $('#refreshRates').onclick=()=>refreshRates(false);
+    const updateFx=()=>{
+      const amount=Number($('#fxAmount').value||0),from=$('#fxFrom').value,to=$('#fxTo').value;
+      $('#fxInputLabel').textContent=`${formatCurrency(amount,from)} em ${to}`;
+      $('#fxResult').textContent=formatCurrency(convertCurrency(amount,from,to),to);
+      const one=convertCurrency(1,from,to);
+      $('#fxRateInfo').textContent=`1 ${from} ≈ ${Number(one).toLocaleString('pt-BR',{maximumFractionDigits:6})} ${to} • ${rateAgeLabel()}`;
+    };
+    ['fxAmount','fxFrom','fxTo'].forEach(id=>$('#'+id).addEventListener(id==='fxAmount'?'input':'change',updateFx));
+    $('#fxSwap').onclick=()=>{const a=$('#fxFrom').value;$('#fxFrom').value=$('#fxTo').value;$('#fxTo').value=a;updateFx();};
+    updateFx();
   }
 
   function openExpense(e={}){
     const editing = !!e.id;
-    const travelers = Math.max(1,Number(state.settings?.travelers || 4));
     const currentType = expenseType(e);
-    const selectedPerson = e.personal_for_id || state.session.user.id;
-    const participants = state.profiles.length ? state.profiles : [state.profile].filter(Boolean);
+    const travelers = availableTravelers();
+    const currentNames=splitNames(e);
+    const defaultAll=!editing || (!currentNames.length && expenseSplitCount(e)===travelers.length);
+    const selectedPersonalName=e.personal_for_name || personName(e.personal_for_id || state.session.user?.id);
     modal(`<h2>${editing?'Editar':'Novo'} gasto</h2>
       <div class="field"><label>Tipo do gasto</label><div class="expense-type-switch"><button type="button" id="typeShared" class="${currentType==='shared'?'active':''}">Compartilhado</button><button type="button" id="typePersonal" class="${currentType==='personal'?'active':''}">Pessoal</button></div></div>
       <input id="eType" type="hidden" value="${currentType}">
       <div id="sharedFields" class="${currentType==='shared'?'':'hidden'}">
-        <div class="field"><label>Dividir entre quantas pessoas?</label><input id="eSplit" type="number" min="1" max="${travelers}" step="1" value="${expenseSplitCount(e)}"><div id="splitPreview" class="field-hint">Informe o valor para visualizar o gasto por pessoa.</div></div>
+        <div class="field"><label>Quem participa deste gasto?</label>
+          <div class="participant-picker">${travelers.map((p,i)=>{
+            const checked=defaultAll || currentNames.some(n=>n.toLocaleLowerCase('pt-BR')===p.display_name.toLocaleLowerCase('pt-BR'));
+            return `<label class="participant-option"><input type="checkbox" name="splitPerson" data-index="${i}" ${checked?'checked':''}><span>${esc(p.display_name)}</span></label>`;
+          }).join('')}</div>
+          <div id="splitPreview" class="field-hint">${editing && !currentNames.length && expenseSplitCount(e)!==travelers.length?`A planilha informa divisão entre ${expenseSplitCount(e)} pessoas, mas não especifica todos os nomes. Selecione-os acima para detalhar.`:'Selecione as pessoas que dividirão o valor.'}</div>
+        </div>
       </div>
       <div id="personalFields" class="${currentType==='personal'?'':'hidden'}">
-        <div class="field"><label>De quem é este gasto?</label><select id="ePerson">${participants.map(p => `<option value="${esc(p.id)}" ${String(selectedPerson)===String(p.id)?'selected':''}>${esc(p.display_name || p.email || 'Participante')}</option>`).join('')}</select></div>
+        <div class="field"><label>De quem é este gasto?</label><select id="ePerson">${travelers.map((p,i)=>`<option value="${i}" ${p.display_name===selectedPersonalName?'selected':''}>${esc(p.display_name)}</option>`).join('')}</select></div>
       </div>
       <div class="field"><label>Com o que gastou?</label><input id="eDesc" value="${esc(e.description || '')}" placeholder="Ex.: jantar, tênis, souvenir..." required></div>
-      <div class="grid2"><div class="field"><label>Categoria</label><select id="eCat">${['Hospedagem','Transporte','Alimentação','Ingressos','Compras','Saúde','Presentes','Eletrônicos','Outros'].map(v => `<option ${e.category===v?'selected':''}>${v}</option>`).join('')}</select></div><div class="field"><label>Data</label><input id="eDate" type="date" value="${esc(e.spent_at || new Date().toISOString().slice(0,10))}"></div></div>
-      <div class="grid2"><div class="field"><label>Moeda</label><select id="eCur"><option ${e.currency==='BRL'?'selected':''}>BRL</option><option ${e.currency==='JPY'?'selected':''}>JPY</option></select></div><div class="field"><label>Valor total</label><input id="eAmount" type="number" min="0" step="0.01" value="${Number(e.amount || 0)}"></div></div>
+      <div class="grid2"><div class="field"><label>Categoria</label><select id="eCat">${['Hospedagem','Transporte','Alimentação','Ingressos','Compras','Saúde','Presentes','Eletrônicos','Outros'].map(v => `<option ${e.category===v?'selected':''}>${v}</option>`).join('')}</select></div><div class="field"><label>Data</label><input id="eDate" type="date" value="${esc(e.spent_at || '')}"></div></div>
+      <div class="grid2"><div class="field"><label>Moeda</label><select id="eCur"><option ${e.currency==='BRL'?'selected':''}>BRL</option><option ${e.currency==='USD'?'selected':''}>USD</option><option ${e.currency==='JPY'?'selected':''}>JPY</option></select></div><div class="field"><label>Valor total</label><input id="eAmount" type="number" min="0" step="0.01" value="${Number(e.amount || 0)}"></div></div>
+      <div id="conversionPreview" class="conversion-inline"></div>
       <div class="field"><label>Observação</label><textarea id="eNotes" placeholder="Opcional">${esc(e.notes || '')}</textarea></div>
       <div class="actions">${editing?'<button type="button" id="deleteExp" class="danger">Excluir</button>':''}<button type="button" id="cancel" class="secondary">Cancelar</button><button type="button" id="saveExp" class="primary">Salvar</button></div>`);
 
+    const selectedShared=()=>$$('input[name="splitPerson"]:checked').map(ch=>travelers[Number(ch.dataset.index)]).filter(Boolean);
     const setType = type => {
       $('#eType').value=type;
       $('#typeShared').classList.toggle('active',type==='shared'); $('#typePersonal').classList.toggle('active',type==='personal');
       $('#sharedFields').classList.toggle('hidden',type!=='shared'); $('#personalFields').classList.toggle('hidden',type!=='personal');
-      updateSplitPreview();
+      updatePreview();
     };
-    const amountBRLPreview = () => $('#eCur').value==='JPY' ? Number($('#eAmount').value||0)*Number(state.settings?.exchange_rate_brl_per_jpy||.034) : Number($('#eAmount').value||0);
-    const updateSplitPreview = () => {
-      const el=$('#splitPreview'); if(!el || $('#eType').value!=='shared') return;
-      const n=Math.max(1,Number($('#eSplit').value||travelers)); const total=amountBRLPreview();
-      el.innerHTML= total>0 ? `<b>${money(total/n)}</b> por pessoa (${n} ${n===1?'pessoa':'pessoas'})` : 'Informe o valor para visualizar o gasto por pessoa.';
+    const amountBRLPreview = () => Number($('#eAmount').value||0) * liveBrlPerUnit($('#eCur').value);
+    const updatePreview = () => {
+      const total=amountBRLPreview(),currency=$('#eCur').value;
+      const selected=selectedShared();
+      let n=selected.length;
+      if($('#eType').value==='shared' && !n && editing && !currentNames.length) n=expenseSplitCount(e);
+      if($('#eType').value==='shared'){
+        $('#splitPreview').innerHTML=n>0 && total>0 ? `<b>${money(total/n)}</b> por pessoa • ${n} ${n===1?'participante':'participantes'}` : 'Selecione ao menos uma pessoa para dividir o gasto.';
+      }
+      $('#conversionPreview').innerHTML=currency==='BRL' ? '' : `≈ <b>${money(total)}</b> pela cotação ${state.rates.status==='ok'?'online':'disponível'} (${Number(liveBrlPerUnit(currency)).toLocaleString('pt-BR',{maximumFractionDigits:6})} R$ por ${currency})`;
     };
     $('#typeShared').onclick=()=>setType('shared'); $('#typePersonal').onclick=()=>setType('personal');
-    $('#eAmount').oninput=updateSplitPreview; $('#eSplit').oninput=updateSplitPreview; $('#eCur').onchange=updateSplitPreview; updateSplitPreview();
+    $('#eAmount').oninput=updatePreview; $('#eCur').onchange=updatePreview;
+    $$('input[name="splitPerson"]').forEach(ch=>ch.addEventListener('change',updatePreview)); updatePreview();
 
     $('#cancel').onclick = closeModal;
     $('#saveExp').onclick = async () => {
       const type=$('#eType').value;
-      const p = {description:$('#eDesc').value.trim(),category:$('#eCat').value,spent_at:$('#eDate').value,currency:$('#eCur').value,amount:Number($('#eAmount').value || 0),payer_id:state.session.user.id,notes:$('#eNotes').value.trim()||null,expense_type:type,split_count:type==='shared'?Math.max(1,Number($('#eSplit').value||travelers)):1,personal_for_id:type==='personal'?$('#ePerson').value:null,updated_at:new Date().toISOString()};
+      const selected=selectedShared();
+      const personalTraveler=travelers[Number($('#ePerson')?.value||0)] || travelers[0] || {};
+      let splitCount=type==='shared'?selected.length:1;
+      if(type==='shared' && !splitCount && editing && !currentNames.length) splitCount=expenseSplitCount(e);
+      if(type==='shared' && splitCount<1) return toast('Selecione quem dividirá o gasto');
+      const currency=$('#eCur').value;
+      const p = {
+        description:$('#eDesc').value.trim(),category:$('#eCat').value,spent_at:$('#eDate').value||null,currency,
+        amount:Number($('#eAmount').value || 0),payer_id:state.session.user.id,notes:$('#eNotes').value.trim()||null,
+        expense_type:type,split_count:splitCount,
+        split_member_ids:type==='shared'?selected.map(x=>x.id).filter(id=>id && !String(id).startsWith('demo-')):[],
+        split_member_names:type==='shared'?selected.map(x=>x.display_name):[],
+        personal_for_id:type==='personal' && personalTraveler.id && !String(personalTraveler.id).startsWith('demo-')?personalTraveler.id:null,
+        personal_for_name:type==='personal'?personalTraveler.display_name:null,
+        rate_brl_per_unit:currency==='BRL'?1:liveBrlPerUnit(currency),
+        updated_at:new Date().toISOString()
+      };
       if(!p.description) return toast('Informe com o que gastou');
       if(p.amount<=0) return toast('Informe o valor do gasto');
       if(state.demo){
@@ -647,23 +814,27 @@
       <h1 class="page-title">Ajustes</h1><p class="page-subtitle">Configurações compartilhadas da viagem.</p>
       <div class="settings-card"><h3>Parâmetros compartilhados</h3>
         <div class="field"><label>Nome da viagem</label><input id="sName" value="${esc(s.trip_name || 'Japão 2026')}"></div>
-        <div class="grid2"><div class="field"><label>Viajantes</label><input id="sTrav" type="number" min="1" value="${Number(s.travelers || 4)}"></div><div class="field"><label>Cotação R$/¥</label><input id="sRate" type="number" step="0.001" value="${Number(s.exchange_rate_brl_per_jpy || .034)}"></div></div>
-        <div class="field"><label>Orçamento total R$</label><input id="sBudget" type="number" step="0.01" value="${Number(s.budget_brl || 30000)}"></div>
+        <div class="field"><label>Viajantes</label><input id="sTrav" type="number" min="1" value="${Number(s.travelers || 4)}"></div>
+        <div class="grid2"><div class="field"><label>Referência R$/¥</label><input id="sRate" type="number" step="0.0001" value="${Number(s.exchange_rate_brl_per_jpy || .034)}"></div><div class="field"><label>Referência R$/US$</label><input id="sRateUsd" type="number" step="0.01" value="${Number(s.exchange_rate_brl_per_usd || 5.4)}"></div></div>
+        <div class="field"><label>Orçamento total R$</label><input id="sBudget" type="number" step="0.01" value="${Number(s.budget_brl || 50000)}"></div>
         <div class="actions"><button id="saveSettings" class="primary">Salvar para todos</button></div>
       </div>
-      <div class="settings-card"><h3>Cronograma inicial</h3><p class="small muted">O pacote contém as 191 atividades e os custos extraídos da planilha. Use somente se a tabela do Supabase estiver vazia.</p><button id="seed" class="secondary">Importar cronograma da planilha</button></div>
+      <div class="settings-card"><h3>Base oficial</h3><p class="small muted">Pacote atualizado com <b>${state.packageData?.items?.length||0} atividades</b> e <b>${state.packageData?.expenses?.length||0} despesas</b> da planilha “CRONOGRAMA OFICIAL.xlsx”.</p>
+        <div class="actions"><button id="seed" class="secondary">Importar se estiver vazio</button>${state.member?.role==='admin'?'<button id="syncOfficial" class="danger">Substituir cronograma oficial</button>':''}</div>
+      </div>
       <div class="settings-card"><h3>Conta</h3><button id="editProfile" class="secondary">Editar nome e foto</button> <button id="logout" class="danger">Sair</button></div>
-      ${state.demo?'<div class="settings-card"><h3>Modo demonstração</h3><p class="small muted">Supabase ainda não foi configurado. As alterações ficam neste navegador via localStorage.</p><button id="resetDemo" class="danger">Restaurar dados locais</button></div>':''}`;
+      ${state.demo?'<div class="settings-card"><h3>Modo demonstração</h3><p class="small muted">Supabase ainda não foi configurado. As alterações ficam neste navegador via localStorage.</p><button id="resetDemo" class="danger">Restaurar base oficial</button></div>':''}`;
 
     $('#saveSettings').onclick = saveSettings;
     $('#seed').onclick = seedData;
+    if($('#syncOfficial')) $('#syncOfficial').onclick=syncOfficialData;
     $('#editProfile').onclick = openProfile;
     $('#logout').onclick = () => state.demo ? toast('Configure o Supabase para usar autenticação') : sb.auth.signOut();
-    if($('#resetDemo')) $('#resetDemo').onclick = () => { localStorage.removeItem('japan2026-demo-v2'); localStorage.removeItem('japan2026-demo'); location.reload(); };
+    if($('#resetDemo')) $('#resetDemo').onclick = () => { ['japan2026-demo-v5','japan2026-demo-v2','japan2026-demo'].forEach(k=>localStorage.removeItem(k)); location.reload(); };
   }
 
   async function saveSettings(){
-    const p = {id:1,trip_name:$('#sName').value.trim(),travelers:Number($('#sTrav').value || 4),exchange_rate_brl_per_jpy:Number($('#sRate').value || .034),budget_brl:Number($('#sBudget').value || 0),period_start:state.settings?.period_start || defaults.period_start,period_end:state.settings?.period_end || defaults.period_end,updated_by:state.session.user.id,updated_at:new Date().toISOString()};
+    const p = {id:1,trip_name:$('#sName').value.trim(),travelers:Number($('#sTrav').value || 4),exchange_rate_brl_per_jpy:Number($('#sRate').value || .034),exchange_rate_brl_per_usd:Number($('#sRateUsd').value || 5.4),budget_brl:Number($('#sBudget').value || 0),period_start:state.settings?.period_start || defaults.period_start,period_end:state.settings?.period_end || defaults.period_end,updated_by:state.session.user.id,updated_at:new Date().toISOString()};
     if(state.demo){ state.settings={...state.settings,...p}; saveDemo(); render(); toast('Parâmetros salvos'); }
     else{
       const {error}=await sb.from('trip_settings').upsert(p);
@@ -671,13 +842,42 @@
     }
   }
 
+  function itineraryPayload(x){
+    return {date:x.date,day:x.day,city:x.city,region:x.region,time:x.time,activity:x.activity,address:x.address,link:x.link||null,notes:x.notes,duration:x.duration,status:x.status,cost_jpy_per_person:Number(x.cost_jpy_per_person||0),cost_brl_per_person:Number(x.cost_brl_per_person||0),cost_brl_total:Number(x.cost_brl_total||0),sort_order:x.seq,source_file:x.source_file||null,source_row:x.source_row||null,updated_by:state.session.user.id};
+  }
+  function expensePayload(x){
+    return {...x,split_member_ids:[],payer_id:null,updated_at:new Date().toISOString()};
+  }
+
   async function seedData(){
-    if(state.items.length && !state.demo) return toast('O cronograma já possui dados');
-    const data = await fetch('./data/cronograma.json').then(r => r.json());
-    if(state.demo){ state.items=data.items.map(x=>({...x,id:uid(),sort_order:x.seq})); saveDemo(); render(); return; }
-    const payload = data.items.map(x => ({date:x.date,day:x.day,city:x.city,region:x.region,time:x.time,activity:x.activity,address:x.address,notes:x.notes,duration:x.duration,status:x.status,cost_jpy_per_person:x.cost_jpy_per_person,cost_brl_per_person:x.cost_brl_per_person,cost_brl_total:x.cost_brl_total,sort_order:x.seq,updated_by:state.session.user.id}));
-    const {error}=await sb.from('itinerary_items').insert(payload);
-    toast(error ? error.message : `${payload.length} atividades importadas`);
+    const data=await loadPackageData();
+    if(state.demo){
+      state.items=data.items.map(x=>({...x,id:uid(),sort_order:x.seq}));
+      state.expenses=(data.expenses||[]).map(x=>({...x,id:uid(),split_member_ids:[]}));
+      state.settings={...state.settings,...data.meta,budget_brl:Math.max(Number(state.settings?.budget_brl||0),Number(data.meta?.planned_total_brl||0))};
+      saveDemo(); render(); toast('Base oficial restaurada'); return;
+    }
+    if(state.items.length || state.expenses.length) return toast('Já existem dados. Use “Substituir cronograma oficial” se necessário.');
+    const items=data.items.map(itineraryPayload), expenses=(data.expenses||[]).map(expensePayload);
+    const ir=await sb.from('itinerary_items').insert(items); if(ir.error) return toast(ir.error.message);
+    const er=await sb.from('expenses').insert(expenses); if(er.error) return toast(er.error.message);
+    await sb.from('trip_settings').upsert({id:1,...data.meta,budget_brl:Math.max(50000,Number(data.meta.planned_total_brl||0)),updated_by:state.session.user.id,updated_at:new Date().toISOString()});
+    toast(`${items.length} atividades e ${expenses.length} despesas importadas`);
+  }
+
+  async function syncOfficialData(){
+    const data=await loadPackageData();
+    if(!confirm('Isso substituirá o cronograma atual pela planilha oficial. Despesas pessoais serão preservadas. Continuar?')) return;
+    if(state.demo){ await seedData(); return; }
+    const del=await sb.from('itinerary_items').delete().not('id','is',null);
+    if(del.error) return toast(del.error.message);
+    const oldOfficial=await sb.from('expenses').delete().eq('source_file','CRONOGRAMA OFICIAL.xlsx');
+    if(oldOfficial.error) return toast(oldOfficial.error.message);
+    const ir=await sb.from('itinerary_items').insert(data.items.map(itineraryPayload)); if(ir.error) return toast(ir.error.message);
+    const er=await sb.from('expenses').insert((data.expenses||[]).map(expensePayload)); if(er.error) return toast(er.error.message);
+    await sb.from('trip_settings').upsert({id:1,trip_name:data.meta.trip_name,travelers:data.meta.travelers,exchange_rate_brl_per_jpy:data.meta.exchange_rate_brl_per_jpy,exchange_rate_brl_per_usd:data.meta.exchange_rate_brl_per_usd,budget_brl:Math.max(Number(state.settings?.budget_brl||0),Number(data.meta.planned_total_brl||0)),period_start:data.meta.period_start,period_end:data.meta.period_end,updated_by:state.session.user.id,updated_at:new Date().toISOString()});
+    toast('Base oficial sincronizada');
+    await loadAll();
   }
 
   function openProfile(){
